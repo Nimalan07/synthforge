@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+.pytest_cache/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Next.js
+node_modules/
+.next/
+out/
+
+# Generated data
+storage/*
+!storage/.gitkeep
+
+# ML artifacts
+mlruns/
+artifacts/
+*.pkl
+*.joblib
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
