@@ -14,7 +14,8 @@ class Settings(BaseSettings):
     )
     REDIS_URL: str = "redis://localhost:6379/0"
     STORAGE_BACKEND: str = "local"
-    STORAGE_PATH: str = "../storage"
+    STORAGE_PATH: str = "storage"
+    MAX_UPLOAD_SIZE_MB: int = 100
 
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",

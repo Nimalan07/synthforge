@@ -1,4 +1,5 @@
 from app.models.dataset import Dataset
+from app.models.dataset_version import DatasetVersion
 from app.models.organization import Organization
 from app.models.organization_member import OrganizationMember
 from app.models.project import Project
@@ -10,4 +11,5 @@ __all__ = [
     "OrganizationMember",
     "Project",
     "Dataset",
+    "DatasetVersion",
 ]

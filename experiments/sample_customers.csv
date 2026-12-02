@@ -1,0 +1,11 @@
+customer_id,age,income,gender,purchased
+1,22,25000,Male,0
+2,35,55000,Female,1
+3,29,42000,Male,1
+4,45,78000,Female,0
+5,31,48000,Male,1
+6,26,35000,Female,0
+7,52,92000,Male,1
+8,39,67000,Female,1
+9,24,29000,Male,0
+10,41,71000,Female,1
