@@ -76,3 +76,9 @@ class DatasetVersion(Base):
         "Dataset",
         back_populates="versions",
     )
+    profiling_runs = relationship(
+        "ProfilingRun",
+        back_populates="dataset_version",
+        cascade="all, delete-orphan",
+        order_by="ProfilingRun.created_at.desc()",
+    )
