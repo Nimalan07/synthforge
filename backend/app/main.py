@@ -1,8 +1,11 @@
 from fastapi import FastAPI
 
+from app.api.v1 import health, organizations, projects, users
+from app.core.config import settings
+
 app = FastAPI(
     title="SYNTHFORGE API",
-    version="0.1.0",
+    version="0.2.0",
     description=(
         "Enterprise Synthetic Data Generation "
         "and Privacy Evaluation Platform"
@@ -19,9 +22,15 @@ def root():
 
 
 @app.get("/api/v1/health")
-def health():
+def health_check():
     return {
         "status": "healthy",
-        "application": "SYNTHFORGE",
-        "version": "0.1.0",
+        "application": settings.APP_NAME,
+        "version": "0.2.0",
     }
+
+
+app.include_router(health.router, prefix="/api/v1")
+app.include_router(users.router, prefix="/api/v1")
+app.include_router(organizations.router, prefix="/api/v1")
+app.include_router(projects.router, prefix="/api/v1")
