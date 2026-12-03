@@ -82,3 +82,9 @@ class DatasetVersion(Base):
         cascade="all, delete-orphan",
         order_by="ProfilingRun.created_at.desc()",
     )
+    preprocessing_runs = relationship(
+        "PreprocessingRun",
+        back_populates="dataset_version",
+        cascade="all, delete-orphan",
+        order_by="PreprocessingRun.created_at.desc()",
+    )

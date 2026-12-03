@@ -2,6 +2,7 @@ from app.models.dataset import Dataset
 from app.models.dataset_version import DatasetVersion
 from app.models.organization import Organization
 from app.models.organization_member import OrganizationMember
+from app.models.preprocessing_run import PreprocessingRun
 from app.models.profiling_run import ProfilingMetric, ProfilingRun
 from app.models.project import Project
 from app.models.user import User
@@ -15,4 +16,5 @@ __all__ = [
     "DatasetVersion",
     "ProfilingRun",
     "ProfilingMetric",
+    "PreprocessingRun",
 ]

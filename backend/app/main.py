@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 
-from app.api.v1 import datasets, health, organizations, profiling, projects, users
+from app.api.v1 import datasets, health, organizations, preprocessing, profiling, projects, users
 from app.core.config import settings
 
 app = FastAPI(
@@ -36,3 +36,4 @@ app.include_router(organizations.router, prefix="/api/v1")
 app.include_router(projects.router, prefix="/api/v1")
 app.include_router(datasets.router, prefix="/api/v1")
 app.include_router(profiling.router, prefix="/api/v1")
+app.include_router(preprocessing.router, prefix="/api/v1")
