@@ -88,3 +88,9 @@ class DatasetVersion(Base):
         cascade="all, delete-orphan",
         order_by="PreprocessingRun.created_at.desc()",
     )
+    synthesis_runs = relationship(
+        "SynthesisRun",
+        back_populates="dataset_version",
+        cascade="all, delete-orphan",
+        order_by="SynthesisRun.created_at.desc()",
+    )

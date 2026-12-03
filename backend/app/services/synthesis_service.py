@@ -1,0 +1,175 @@
+import tempfile
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from synthforge_engine.synthesis import (
+    SynthesisRequest,
+    build_generator,
+    list_generators,
+    run_synthesis_file,
+)
+
+from app.models import DatasetVersion, SynthesisRun
+from app.schemas.synthesis import SynthesisRequestPayload
+from app.storage.local import LocalStorage
+
+storage = LocalStorage()
+
+
+def get_available_algorithms() -> list[dict]:
+    return list_generators()
+
+
+def run_synthesis_for_version(
+    dataset_id: uuid.UUID,
+    version_number: int,
+    payload: SynthesisRequestPayload,
+    db: Session,
+) -> SynthesisRun:
+    version = db.scalar(
+        select(DatasetVersion).where(
+            DatasetVersion.dataset_id == dataset_id,
+            DatasetVersion.version_number == version_number,
+        )
+    )
+    if version is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Dataset version not found",
+        )
+
+    input_path = storage.get_path(version.storage_key)
+    if not input_path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Stored dataset file not found",
+        )
+
+    try:
+        engine_request = SynthesisRequest(
+            algorithm=payload.algorithm,
+            num_rows=payload.num_rows,
+            random_seed=payload.random_seed,
+            parameters=payload.parameters,
+            output_format=payload.output_format,
+        )
+        # Validate algorithm and parameters before persisting a run
+        build_generator(engine_request)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    run = SynthesisRun(
+        dataset_version_id=version.id,
+        algorithm=engine_request.algorithm,
+        status="running",
+        configuration=payload.model_dump(),
+        requested_rows=engine_request.num_rows,
+        started_at=datetime.now(timezone.utc),
+    )
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+
+    artifact_key = (
+        f"synthetic/{run.id}/synthetic_data.{engine_request.output_format}"
+    )
+    temp = tempfile.NamedTemporaryFile(
+        suffix=f".{engine_request.output_format}",
+        delete=False,
+    )
+    temp_path = Path(temp.name)
+    temp.close()
+
+    try:
+        metadata = run_synthesis_file(
+            input_path=input_path,
+            output_path=temp_path,
+            request=engine_request,
+            input_format=version.file_format,
+        )
+        storage.save(temp_path, artifact_key)
+
+        run.status = "succeeded"
+        run.generated_rows = metadata["rows_generated"]
+        run.artifact_key = artifact_key
+        run.artifact_format = metadata["artifact_format"]
+        run.privacy_notice = metadata.get("privacy_notice")
+        run.run_metadata = metadata
+        run.completed_at = datetime.now(timezone.utc)
+
+        db.commit()
+        db.refresh(run)
+        return run
+    except Exception as exc:
+        db.rollback()
+        storage.delete(artifact_key)
+        failed_run = db.get(SynthesisRun, run.id)
+        if failed_run is not None:
+            failed_run.status = "failed"
+            failed_run.error_message = str(exc)
+            failed_run.completed_at = datetime.now(timezone.utc)
+            db.commit()
+        raise HTTPException(
+            status_code=422,
+            detail=f"Synthesis failed: {str(exc)}",
+        )
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def list_synthesis_runs(
+    dataset_id: uuid.UUID,
+    version_number: int,
+    db: Session,
+) -> list[SynthesisRun]:
+    version = db.scalar(
+        select(DatasetVersion).where(
+            DatasetVersion.dataset_id == dataset_id,
+            DatasetVersion.version_number == version_number,
+        )
+    )
+    if version is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Dataset version not found",
+        )
+
+    return db.scalars(
+        select(SynthesisRun)
+        .where(SynthesisRun.dataset_version_id == version.id)
+        .order_by(SynthesisRun.created_at.desc())
+    ).all()
+
+
+def get_synthesis_run(run_id: uuid.UUID, db: Session) -> SynthesisRun:
+    run = db.get(SynthesisRun, run_id)
+    if run is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Synthesis run not found",
+        )
+    return run
+
+
+def get_synthetic_artifact_path(
+    run_id: uuid.UUID,
+    db: Session,
+) -> tuple[Path, str]:
+    run = get_synthesis_run(run_id, db)
+    if run.status != "succeeded" or not run.artifact_key:
+        raise HTTPException(
+            status_code=404,
+            detail="Synthetic dataset artifact not available",
+        )
+    path = storage.get_path(run.artifact_key)
+    if not path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Stored synthetic file not found",
+        )
+    filename = f"synthetic_{run.id}.{run.artifact_format or 'parquet'}"
+    return path, filename
