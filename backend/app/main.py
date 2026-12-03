@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1 import (
     comparison,
     datasets,
+    dp_synthesis,
     evaluation,
     health,
     organizations,
@@ -67,3 +68,4 @@ app.include_router(evaluation.router, prefix="/api/v1")
 app.include_router(utility.router, prefix="/api/v1")
 app.include_router(privacy.router, prefix="/api/v1")
 app.include_router(comparison.router, prefix="/api/v1")
+app.include_router(dp_synthesis.router, prefix="/api/v1")

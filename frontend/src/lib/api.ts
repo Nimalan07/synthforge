@@ -1,6 +1,7 @@
 import type {
   AlgorithmInfo,
   ComparisonResponse,
+  DPSynthesisRun,
   Dataset,
   DatasetVersion,
   EvaluationRun,
@@ -229,4 +230,27 @@ export const api = {
       `/datasets/${datasetId}/versions/${versionNumber}/compare${suffix}`
     );
   },
+
+  // Differential Privacy Studio
+  runDPSynthesis: (
+    datasetId: string,
+    versionNumber: number,
+    payload: {
+      num_rows: number;
+      target_epsilon: number;
+      delta: number;
+      max_grad_norm: number;
+      epochs: number;
+      batch_size: number;
+      numerical_bounds: Record<string, [number, number]>;
+      categorical_vocabularies: Record<string, string[]>;
+      output_format: "parquet" | "csv";
+    }
+  ) =>
+    request<DPSynthesisRun>(
+      `/datasets/${datasetId}/versions/${versionNumber}/synthesize-dp`,
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
+  listDPRuns: () => request<DPSynthesisRun[]>("/dp-runs"),
+  getDPDownloadUrl: (runId: string) => `${API_BASE_URL}/dp-runs/${runId}/download`,
 };

@@ -404,3 +404,28 @@ export interface ComparisonResponse {
   warnings: string[];
   privacy_notice: string;
 }
+
+
+export interface DPSynthesisRun {
+  id: string;
+  dataset_version_id: string;
+  algorithm: string;
+  status: string;
+  dp_status: string;
+  configuration: Record<string, unknown>;
+  requested_epsilon: number;
+  achieved_epsilon: number | null;
+  delta: number;
+  noise_multiplier: number | null;
+  max_grad_norm: number;
+  training_steps: number | null;
+  requested_rows: number;
+  generated_rows: number | null;
+  artifact_format: string | null;
+  accountant_metadata: Record<string, unknown> | null;
+  assumptions: string[] | null;
+  error_message: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}

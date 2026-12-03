@@ -7,6 +7,7 @@ import {
   Database,
   GitCompare,
   LayoutDashboard,
+  Lock,
   Settings,
   Sparkles,
   X,
@@ -16,6 +17,7 @@ const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/datasets", label: "Datasets", icon: Database },
   { href: "/synthesis", label: "Synthesis", icon: Sparkles },
+  { href: "/dp", label: "DP Studio", icon: Lock },
   { href: "/comparison", label: "Trade-off Lab", icon: GitCompare },
   { href: "/settings", label: "Workspace & Settings", icon: Settings },
 ];

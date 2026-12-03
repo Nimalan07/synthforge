@@ -1,0 +1,375 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+import { Download, Lock, ShieldAlert } from "lucide-react";
+import { DashboardLayout } from "@/components/layout/dashboard-layout";
+import { useDatasets } from "@/hooks/use-datasets";
+import { api } from "@/lib/api";
+import type { DPSynthesisRun, DatasetVersion } from "@/lib/types";
+import { formatDate, statusBadgeClass } from "@/lib/utils";
+
+function dpBadge(dpStatus: string): string {
+  switch (dpStatus) {
+    case "dp_verified":
+      return "bg-emerald-500/15 text-emerald-400 border-emerald-500/30";
+    case "experimental":
+      return "bg-amber-500/15 text-amber-400 border-amber-500/30";
+    default:
+      return "bg-rose-500/15 text-rose-400 border-rose-500/30";
+  }
+}
+
+export default function DPStudioPage() {
+  const { datasets } = useDatasets();
+  const [selectedDatasetId, setSelectedDatasetId] = useState("");
+  const [versions, setVersions] = useState<DatasetVersion[]>([]);
+  const [selectedVersion, setSelectedVersion] = useState(1);
+
+  const [numRows, setNumRows] = useState(100);
+  const [targetEpsilon, setTargetEpsilon] = useState(5.0);
+  const [delta, setDelta] = useState(1e-5);
+  const [maxGradNorm, setMaxGradNorm] = useState(1.0);
+  const [epochs, setEpochs] = useState(20);
+  const [batchSize, setBatchSize] = useState(64);
+  const [boundsJson, setBoundsJson] = useState("{}");
+  const [vocabJson, setVocabJson] = useState("{}");
+  const [outputFormat, setOutputFormat] = useState<"parquet" | "csv">("parquet");
+
+  const [runs, setRuns] = useState<DPSynthesisRun[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function refreshRuns() {
+    try {
+      setRuns(await api.listDPRuns());
+    } catch {
+      // ignore
+    }
+  }
+
+  useEffect(() => {
+    void refreshRuns();
+  }, []);
+
+  useEffect(() => {
+    if (!selectedDatasetId && datasets.length > 0) {
+      setSelectedDatasetId(datasets[0].id);
+    }
+  }, [datasets, selectedDatasetId]);
+
+  useEffect(() => {
+    if (!selectedDatasetId) return;
+    let active = true;
+    api
+      .listDatasetVersions(selectedDatasetId)
+      .then((vers) => {
+        if (!active) return;
+        setVersions(vers);
+        if (vers.length > 0) setSelectedVersion(vers[0].version_number);
+      })
+      .catch(() => {
+        if (active) setVersions([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedDatasetId]);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedDatasetId) return;
+    setSubmitting(true);
+    setError(null);
+
+    try {
+      const numerical_bounds = JSON.parse(boundsJson) as Record<
+        string,
+        [number, number]
+      >;
+      const categorical_vocabularies = JSON.parse(vocabJson) as Record<
+        string,
+        string[]
+      >;
+
+      await api.runDPSynthesis(selectedDatasetId, selectedVersion, {
+        num_rows: numRows,
+        target_epsilon: targetEpsilon,
+        delta,
+        max_grad_norm: maxGradNorm,
+        epochs,
+        batch_size: batchSize,
+        numerical_bounds,
+        categorical_vocabularies,
+        output_format: outputFormat,
+      });
+      await refreshRuns();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "DP synthesis failed");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <DashboardLayout
+      title="Differential Privacy Studio (Experimental)"
+      subtitle="DP-SGD Tabular VAE powered by Opacus with explicit privacy accounting"
+    >
+      <div className="grid gap-6 lg:grid-cols-3">
+        <form
+          onSubmit={handleSubmit}
+          className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-3.5"
+        >
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <Lock className="h-4 w-4 text-amber-400" />
+            <span>Train DP-VAE</span>
+          </div>
+
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200 flex gap-2">
+            <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>
+              Experimental DP-SGD (secure_mode=False when torchcsprng is absent). Public bounds and vocabularies must be supplied independently of private records.
+            </span>
+          </div>
+
+          <div>
+            <label className="block text-xs text-slate-400">Dataset</label>
+            <select
+              value={selectedDatasetId}
+              onChange={(e) => setSelectedDatasetId(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+            >
+              {datasets.map((ds) => (
+                <option key={ds.id} value={ds.id}>
+                  {ds.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-xs text-slate-400">Version</label>
+              <select
+                value={selectedVersion}
+                onChange={(e) => setSelectedVersion(Number(e.target.value))}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+              >
+                {versions.map((v) => (
+                  <option key={v.id} value={v.version_number}>
+                    v{v.version_number}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400">Rows</label>
+              <input
+                type="number"
+                min={1}
+                value={numRows}
+                onChange={(e) => setNumRows(Number(e.target.value))}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="block text-[11px] text-slate-400">
+                Target ε
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min="0.1"
+                value={targetEpsilon}
+                onChange={(e) => setTargetEpsilon(Number(e.target.value))}
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400">Delta δ</label>
+              <input
+                type="number"
+                step="0.00001"
+                value={delta}
+                onChange={(e) => setDelta(Number(e.target.value))}
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400">
+                Clip Norm
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min="0.1"
+                value={maxGradNorm}
+                onChange={(e) => setMaxGradNorm(Number(e.target.value))}
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="block text-[11px] text-slate-400">Epochs</label>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={epochs}
+                onChange={(e) => setEpochs(Number(e.target.value))}
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400">
+                Batch Size
+              </label>
+              <input
+                type="number"
+                min={1}
+                value={batchSize}
+                onChange={(e) => setBatchSize(Number(e.target.value))}
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400">Format</label>
+              <select
+                value={outputFormat}
+                onChange={(e) =>
+                  setOutputFormat(e.target.value as "parquet" | "csv")
+                }
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
+              >
+                <option value="parquet">Parquet</option>
+                <option value="csv">CSV</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] text-slate-400">
+              Public Numerical Bounds (JSON)
+            </label>
+            <input
+              type="text"
+              value={boundsJson}
+              onChange={(e) => setBoundsJson(e.target.value)}
+              placeholder='{"age": [18, 80]}'
+              className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-mono text-white"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] text-slate-400">
+              Public Categorical Vocabularies (JSON)
+            </label>
+            <input
+              type="text"
+              value={vocabJson}
+              onChange={(e) => setVocabJson(e.target.value)}
+              placeholder='{"dept": ["IT", "HR"]}'
+              className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-mono text-white"
+            />
+          </div>
+
+          {error && <p className="text-xs text-rose-400">{error}</p>}
+
+          <button
+            type="submit"
+            disabled={!selectedDatasetId || submitting}
+            className="w-full rounded-lg bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+          >
+            {submitting ? "Training DP-VAE..." : "Start DP-SGD Training"}
+          </button>
+        </form>
+
+        {/* DP Runs */}
+        <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 lg:col-span-2">
+          <h2 className="text-sm font-semibold text-white">
+            DP Synthesis Runs &amp; Privacy Accountant Logs
+          </h2>
+          {runs.length === 0 ? (
+            <p className="mt-6 text-sm text-slate-400">
+              No DP synthesis runs yet.
+            </p>
+          ) : (
+            <div className="mt-4 space-y-3">
+              {runs.map((r) => (
+                <div
+                  key={r.id}
+                  className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-white">
+                        {r.algorithm}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] uppercase ${statusBadgeClass(
+                          r.status
+                        )}`}
+                      >
+                        {r.status}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] uppercase ${dpBadge(
+                          r.dp_status
+                        )}`}
+                      >
+                        {r.dp_status}
+                      </span>
+                    </div>
+                    <span className="text-xs text-slate-500">
+                      {formatDate(r.created_at)}
+                    </span>
+                  </div>
+
+                  <div className="grid gap-2 text-xs text-slate-300 sm:grid-cols-4">
+                    <div>Target ε: {r.requested_epsilon}</div>
+                    <div>
+                      Achieved ε:{" "}
+                      {r.achieved_epsilon !== null
+                        ? r.achieved_epsilon.toFixed(3)
+                        : "—"}
+                    </div>
+                    <div>
+                      Noise σ:{" "}
+                      {r.noise_multiplier !== null
+                        ? r.noise_multiplier.toFixed(3)
+                        : "—"}
+                    </div>
+                    <div>Steps: {r.training_steps ?? "—"}</div>
+                  </div>
+
+                  {r.assumptions && r.assumptions.length > 0 && (
+                    <ul className="list-disc pl-5 text-[11px] text-slate-400">
+                      {r.assumptions.map((a, idx) => (
+                        <li key={idx}>{a}</li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {r.status === "succeeded" && (
+                    <a
+                      href={api.getDPDownloadUrl(r.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download {r.artifact_format?.toUpperCase()}
+                    </a>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </DashboardLayout>
+  );
+}

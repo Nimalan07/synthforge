@@ -1,5 +1,6 @@
 from app.models.dataset import Dataset
 from app.models.dataset_version import DatasetVersion
+from app.models.dp_synthesis_run import DPSynthesisRun
 from app.models.evaluation_run import EvaluationRun
 from app.models.organization import Organization
 from app.models.organization_member import OrganizationMember
@@ -22,6 +23,7 @@ __all__ = [
     "ProfilingMetric",
     "PreprocessingRun",
     "SynthesisRun",
+    "DPSynthesisRun",
     "EvaluationRun",
     "UtilityEvaluationRun",
     "PrivacyEvaluationRun",
