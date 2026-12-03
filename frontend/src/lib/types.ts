@@ -1,0 +1,257 @@
+export interface User {
+  id: string;
+  email: string;
+  display_name: string;
+  is_active: boolean;
+}
+
+export interface Organization {
+  id: string;
+  name: string;
+  description: string | null;
+  created_by_user_id: string;
+}
+
+export interface Project {
+  id: string;
+  organization_id: string;
+  name: string;
+  description: string | null;
+  status: string;
+}
+
+export interface Dataset {
+  id: string;
+  project_id: string;
+  name: string;
+  original_filename: string;
+  file_format: string;
+  file_size_bytes: number;
+  row_count: number | null;
+  column_count: number | null;
+  created_at: string;
+}
+
+export interface DatasetVersion {
+  id: string;
+  dataset_id: string;
+  version_number: number;
+  original_filename: string;
+  file_format: string;
+  file_size_bytes: number;
+  sha256_hash: string;
+  row_count: number;
+  column_count: number;
+  created_at: string;
+}
+
+export interface ProfilingRunSummary {
+  id: string;
+  dataset_version_id: string;
+  status: string;
+  error_message: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}
+
+export interface ProfileReport {
+  dimensions: { row_count: number; column_count: number };
+  schema: Record<
+    string,
+    {
+      dtype: string;
+      inferred_type: string;
+      nullable: boolean;
+      is_mixed_type: boolean;
+    }
+  >;
+  numerical: Record<
+    string,
+    {
+      count: number;
+      mean: number | null;
+      median: number | null;
+      std: number | null;
+      min: number | null;
+      max: number | null;
+      q1: number | null;
+      q3: number | null;
+      skewness: number | null;
+      kurtosis: number | null;
+    }
+  >;
+  categorical: Record<
+    string,
+    {
+      count: number;
+      unique_count: number;
+      cardinality_ratio: number;
+      most_frequent: { value: string; count: number; percentage: number } | null;
+      top_categories: Array<{ value: string; count: number; percentage: number }>;
+    }
+  >;
+  missing: {
+    total_cells: number;
+    missing_cells: number;
+    missing_percentage: number;
+    columns: Record<
+      string,
+      { missing_count: number; missing_percentage: number; non_null_count: number }
+    >;
+  };
+  duplicates: {
+    total_rows: number;
+    duplicate_rows: number;
+    unique_rows: number;
+    duplicate_percentage: number;
+  };
+  pii_warnings: Array<{
+    column: string;
+    pii_types: string[];
+    confidence: string;
+    match_ratio: number;
+  }>;
+  quality: {
+    completeness_score: number;
+    empty_columns: string[];
+    constant_columns: string[];
+    mixed_type_columns: string[];
+    high_missing_columns: string[];
+    duplicate_row_count: number;
+    warnings: string[];
+  };
+}
+
+export interface ProfilingRunDetail extends ProfilingRunSummary {
+  report: ProfileReport | null;
+}
+
+export interface PreprocessingRun {
+  id: string;
+  dataset_version_id: string;
+  status: string;
+  config: Record<string, unknown>;
+  report: {
+    row_count_before: number;
+    row_count_after: number;
+    column_count_before: number;
+    column_count_after: number;
+    output_format: string;
+    output_file_size_bytes: number;
+    steps: Record<string, unknown>;
+  } | null;
+  output_format: string | null;
+  output_file_size_bytes: number | null;
+  row_count: number | null;
+  column_count: number | null;
+  error_message: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}
+
+export interface AlgorithmInfo {
+  name: string;
+  display_name: string;
+  status: string;
+  description: string;
+  privacy_notice: string;
+}
+
+export interface SynthesisRun {
+  id: string;
+  dataset_version_id: string;
+  algorithm: string;
+  status: string;
+  configuration: Record<string, unknown>;
+  requested_rows: number;
+  generated_rows: number | null;
+  artifact_format: string | null;
+  privacy_notice: string | null;
+  run_metadata: Record<string, unknown> | null;
+  error_message: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}
+
+export interface EvaluationRun {
+  id: string;
+  synthesis_run_id: string;
+  status: string;
+  overall_score: number | null;
+  metrics: {
+    numerical_similarity: number | null;
+    categorical_similarity: number | null;
+    correlation_similarity: number | null;
+    missingness_similarity: number | null;
+  } | null;
+  results: {
+    overall_score: number;
+    applied_weights: Record<string, number>;
+    excluded_components: string[];
+    warnings: string[];
+    privacy_notice: string;
+    details: {
+      numerical: {
+        applicable: boolean;
+        score: number | null;
+        columns: Record<
+          string,
+          {
+            ks_statistic: number;
+            ks_similarity: number;
+            wasserstein_distance: number;
+            wasserstein_similarity: number;
+            real_mean: number;
+            synthetic_mean: number;
+            real_std: number;
+            synthetic_std: number;
+            score: number;
+          }
+        >;
+      };
+      categorical: {
+        applicable: boolean;
+        score: number | null;
+        columns: Record<
+          string,
+          {
+            tvd: number;
+            tvd_similarity: number;
+            category_coverage: number;
+            missing_categories: string[];
+            unseen_categories: string[];
+            real_frequencies: Record<string, number>;
+            synthetic_frequencies: Record<string, number>;
+            score: number;
+          }
+        >;
+      };
+      correlation: {
+        applicable: boolean;
+        score: number | null;
+        compared_pairs: number;
+        mean_absolute_difference: number | null;
+      };
+      missingness: {
+        applicable: boolean;
+        score: number | null;
+        columns: Record<
+          string,
+          {
+            real_missing_pct: number;
+            synthetic_missing_pct: number;
+            abs_difference_pct: number;
+          }
+        >;
+      };
+    };
+  } | null;
+  privacy_notice: string;
+  error_message: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}

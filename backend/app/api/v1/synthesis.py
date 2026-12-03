@@ -2,9 +2,11 @@ import uuid
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import FileResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.models import SynthesisRun
 from app.schemas.synthesis import (
     AlgorithmInfo,
     SynthesisRequestPayload,
@@ -50,6 +52,18 @@ def get_version_synthesis_runs(
     db: Session = Depends(get_db),
 ):
     return list_synthesis_runs(dataset_id, version_number, db)
+
+
+@router.get("/synthesis-runs", response_model=list[SynthesisRunRead])
+def list_all_synthesis_runs(
+    limit: int = 50,
+    db: Session = Depends(get_db),
+):
+    return db.scalars(
+        select(SynthesisRun)
+        .order_by(SynthesisRun.created_at.desc())
+        .limit(limit)
+    ).all()
 
 
 @router.get("/synthesis-runs/{run_id}", response_model=SynthesisRunRead)

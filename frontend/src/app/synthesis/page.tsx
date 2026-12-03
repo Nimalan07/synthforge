@@ -1,0 +1,357 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, type FormEvent } from "react";
+import { BarChart3, Download, ShieldAlert, Sparkles } from "lucide-react";
+import { DashboardLayout } from "@/components/layout/dashboard-layout";
+import { useDatasets } from "@/hooks/use-datasets";
+import { useSynthesis } from "@/hooks/use-synthesis";
+import { api } from "@/lib/api";
+import type { DatasetVersion } from "@/lib/types";
+import { formatDate, statusBadgeClass } from "@/lib/utils";
+
+export default function SynthesisPage() {
+  const router = useRouter();
+  const { datasets } = useDatasets();
+  const { algorithms, runs, loading, error, refresh } = useSynthesis();
+
+  const [selectedDatasetId, setSelectedDatasetId] = useState("");
+  const [versions, setVersions] = useState<DatasetVersion[]>([]);
+  const [selectedVersion, setSelectedVersion] = useState<number>(1);
+  const [algorithm, setAlgorithm] = useState("gaussian_copula");
+  const [numRows, setNumRows] = useState(500);
+  const [randomSeed, setRandomSeed] = useState<string>("42");
+  const [excludeIdentifiers, setExcludeIdentifiers] = useState(true);
+  const [preserveMissingness, setPreserveMissingness] = useState(true);
+  const [outputFormat, setOutputFormat] = useState<"parquet" | "csv">("parquet");
+
+  const [submitting, setSubmitting] = useState(false);
+  const [evaluatingId, setEvaluatingId] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedDatasetId && datasets.length > 0) {
+      setSelectedDatasetId(datasets[0].id);
+    }
+  }, [datasets, selectedDatasetId]);
+
+  useEffect(() => {
+    if (!selectedDatasetId) {
+      setVersions([]);
+      return;
+    }
+    let active = true;
+    api
+      .listDatasetVersions(selectedDatasetId)
+      .then((vers) => {
+        if (!active) return;
+        setVersions(vers);
+        if (vers.length > 0) setSelectedVersion(vers[0].version_number);
+      })
+      .catch(() => {
+        if (active) setVersions([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedDatasetId]);
+
+  async function handleGenerate(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedDatasetId) return;
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      await api.runSynthesis(selectedDatasetId, selectedVersion, {
+        algorithm,
+        num_rows: numRows,
+        random_seed: randomSeed.trim() === "" ? null : Number(randomSeed),
+        parameters: {
+          exclude_identifiers: excludeIdentifiers,
+          preserve_missingness: preserveMissingness,
+        },
+        output_format: outputFormat,
+      });
+      await refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Synthesis failed");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleEvaluate(runId: string) {
+    setEvaluatingId(runId);
+    setFormError(null);
+    try {
+      const ev = await api.runEvaluation(runId);
+      router.push(`/evaluations/${ev.id}`);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Evaluation failed");
+    } finally {
+      setEvaluatingId(null);
+    }
+  }
+
+  return (
+    <DashboardLayout
+      title="Synthetic Data Studio"
+      subtitle="Configure and run synthetic data generation against immutable dataset versions"
+    >
+      <div className="grid gap-6 lg:grid-cols-3">
+        <form
+          onSubmit={handleGenerate}
+          className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-4"
+        >
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <Sparkles className="h-4 w-4 text-emerald-400" />
+            <span>Generate Synthetic Data</span>
+          </div>
+
+          <div>
+            <label className="block text-xs text-slate-400">Dataset</label>
+            {datasets.length === 0 ? (
+              <p className="mt-1 text-xs text-amber-300">
+                No datasets available.{" "}
+                <Link href="/datasets" className="underline">
+                  Upload one first
+                </Link>
+                .
+              </p>
+            ) : (
+              <select
+                value={selectedDatasetId}
+                onChange={(e) => setSelectedDatasetId(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              >
+                {datasets.map((ds) => (
+                  <option key={ds.id} value={ds.id}>
+                    {ds.name} ({ds.file_format.toUpperCase()})
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-xs text-slate-400">Version</label>
+            <select
+              value={selectedVersion}
+              onChange={(e) => setSelectedVersion(Number(e.target.value))}
+              disabled={versions.length === 0}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            >
+              {versions.map((v) => (
+                <option key={v.id} value={v.version_number}>
+                  v{v.version_number} ({v.row_count} rows)
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs text-slate-400">Algorithm</label>
+            <div className="mt-1.5 space-y-2">
+              {algorithms.map((alg) => {
+                const disabled = alg.status !== "available";
+                return (
+                  <label
+                    key={alg.name}
+                    className={`flex items-start gap-2.5 rounded-lg border p-2.5 text-xs ${
+                      disabled
+                        ? "border-slate-800 bg-slate-950/30 opacity-50 cursor-not-allowed"
+                        : algorithm === alg.name
+                        ? "border-emerald-500/40 bg-emerald-500/10 cursor-pointer"
+                        : "border-slate-800 bg-slate-950/60 cursor-pointer"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="algorithm"
+                      value={alg.name}
+                      disabled={disabled}
+                      checked={algorithm === alg.name}
+                      onChange={() => setAlgorithm(alg.name)}
+                      className="mt-0.5"
+                    />
+                    <div className="flex-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-white">
+                          {alg.display_name}
+                        </span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] uppercase ${statusBadgeClass(
+                            alg.status
+                          )}`}
+                        >
+                          {alg.status}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-slate-400">{alg.description}</p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-slate-400">Rows</label>
+              <input
+                type="number"
+                min={1}
+                max={1000000}
+                value={numRows}
+                onChange={(e) => setNumRows(Number(e.target.value))}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400">
+                Random Seed
+              </label>
+              <input
+                type="number"
+                value={randomSeed}
+                onChange={(e) => setRandomSeed(e.target.value)}
+                placeholder="Optional"
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs text-slate-400">
+              Output Format
+            </label>
+            <select
+              value={outputFormat}
+              onChange={(e) =>
+                setOutputFormat(e.target.value as "parquet" | "csv")
+              }
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+            >
+              <option value="parquet">Parquet</option>
+              <option value="csv">CSV</option>
+            </select>
+          </div>
+
+          <div className="space-y-2 text-xs text-slate-300">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={excludeIdentifiers}
+                onChange={(e) => setExcludeIdentifiers(e.target.checked)}
+              />
+              Exclude identifier columns
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={preserveMissingness}
+                onChange={(e) => setPreserveMissingness(e.target.checked)}
+              />
+              Preserve missingness rates
+            </label>
+          </div>
+
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200 flex gap-2">
+            <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>
+              Gaussian Copula is not differentially private. Evaluate privacy before external release.
+            </span>
+          </div>
+
+          {formError && <p className="text-xs text-rose-400">{formError}</p>}
+
+          <button
+            type="submit"
+            disabled={!selectedDatasetId || submitting}
+            className="w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+          >
+            {submitting ? "Generating Synthetic Data..." : "Generate Synthetic Data"}
+          </button>
+        </form>
+
+        {/* Synthesis Runs History */}
+        <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 lg:col-span-2">
+          <h2 className="text-sm font-semibold text-white">
+            Synthesis Run History
+          </h2>
+
+          {error && <p className="mt-3 text-xs text-rose-400">{error}</p>}
+
+          {loading ? (
+            <p className="mt-6 text-sm text-slate-400">Loading runs...</p>
+          ) : runs.length === 0 ? (
+            <div className="mt-6 rounded-lg border border-dashed border-slate-800 p-8 text-center text-sm text-slate-400">
+              No synthesis runs yet. Configure a generator on the left to create your first synthetic dataset.
+            </div>
+          ) : (
+            <div className="mt-4 space-y-3">
+              {runs.map((run) => (
+                <div
+                  key={run.id}
+                  className="rounded-lg border border-slate-800 bg-slate-950/60 p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-sm font-semibold text-white">
+                        {run.algorithm}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusBadgeClass(
+                          run.status
+                        )}`}
+                      >
+                        {run.status}
+                      </span>
+                    </div>
+                    <span className="text-xs text-slate-500">
+                      {formatDate(run.created_at)}
+                    </span>
+                  </div>
+
+                  <div className="mt-2 text-xs text-slate-400">
+                    Rows: {run.generated_rows ?? run.requested_rows} · Format:{" "}
+                    {run.artifact_format?.toUpperCase() ?? "—"}
+                  </div>
+
+                  {run.error_message && (
+                    <p className="mt-2 text-xs text-rose-400">
+                      {run.error_message}
+                    </p>
+                  )}
+
+                  {run.status === "succeeded" && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <a
+                        href={api.getSynthesisDownloadUrl(run.id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Download {run.artifact_format?.toUpperCase()}
+                      </a>
+                      <button
+                        onClick={() => void handleEvaluate(run.id)}
+                        disabled={evaluatingId === run.id}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
+                      >
+                        <BarChart3 className="h-3.5 w-3.5" />
+                        {evaluatingId === run.id
+                          ? "Evaluating..."
+                          : "Evaluate Fidelity"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </DashboardLayout>
+  );
+}

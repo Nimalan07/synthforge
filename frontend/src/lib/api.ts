@@ -1,0 +1,176 @@
+import type {
+  AlgorithmInfo,
+  Dataset,
+  DatasetVersion,
+  EvaluationRun,
+  Organization,
+  PreprocessingRun,
+  ProfilingRunDetail,
+  ProfilingRunSummary,
+  Project,
+  SynthesisRun,
+  User,
+} from "./types";
+
+const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const url = `${API_BASE_URL}${path}`;
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+      ...init?.headers,
+    },
+  });
+
+  if (!res.ok) {
+    let detail = `Request failed with status ${res.status}`;
+    try {
+      const data = await res.json();
+      if (data?.detail) {
+        detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+      }
+    } catch {
+      // ignore non-JSON error bodies
+    }
+    throw new ApiError(res.status, detail);
+  }
+
+  return (await res.json()) as T;
+}
+
+export const api = {
+  baseUrl: API_BASE_URL,
+
+  // Health
+  getHealth: () => request<{ status: string; application: string; version: string }>("/health"),
+  getDatabaseHealth: () => request<{ status: string; database: string }>("/health/database"),
+
+  // Workspace entities
+  listUsers: () => request<User[]>("/users/"),
+  createUser: (body: { email: string; display_name: string }) =>
+    request<User>("/users/", { method: "POST", body: JSON.stringify(body) }),
+
+  listOrganizations: () => request<Organization[]>("/organizations/"),
+  createOrganization: (body: {
+    name: string;
+    description?: string;
+    owner_user_id: string;
+  }) =>
+    request<Organization>("/organizations/", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  listProjects: (orgId: string) =>
+    request<Project[]>(`/organizations/${orgId}/projects/`),
+  createProject: (orgId: string, body: { name: string; description?: string }) =>
+    request<Project>(`/organizations/${orgId}/projects/`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  // Datasets & Versions
+  listDatasets: (projectId: string) =>
+    request<Dataset[]>(`/projects/${projectId}/datasets`),
+  getDataset: (datasetId: string) =>
+    request<Dataset>(`/datasets/${datasetId}`),
+  uploadDataset: (projectId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<Dataset>(`/projects/${projectId}/datasets`, {
+      method: "POST",
+      body: form,
+    });
+  },
+  listDatasetVersions: (datasetId: string) =>
+    request<DatasetVersion[]>(`/datasets/${datasetId}/versions`),
+  uploadDatasetVersion: (datasetId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<DatasetVersion>(`/datasets/${datasetId}/versions`, {
+      method: "POST",
+      body: form,
+    });
+  },
+  getDatasetDownloadUrl: (datasetId: string, versionNumber: number) =>
+    `${API_BASE_URL}/datasets/${datasetId}/versions/${versionNumber}/download`,
+
+  // Profiling
+  runProfiling: (datasetId: string, versionNumber: number) =>
+    request<ProfilingRunDetail>(
+      `/datasets/${datasetId}/versions/${versionNumber}/profile`,
+      { method: "POST" }
+    ),
+  listProfilingRuns: (datasetId: string, versionNumber: number) =>
+    request<ProfilingRunSummary[]>(
+      `/datasets/${datasetId}/versions/${versionNumber}/profiles`
+    ),
+  getProfilingRun: (runId: string) =>
+    request<ProfilingRunDetail>(`/profiling-runs/${runId}`),
+
+  // Preprocessing
+  runPreprocessing: (
+    datasetId: string,
+    versionNumber: number,
+    config: Record<string, unknown>
+  ) =>
+    request<PreprocessingRun>(
+      `/datasets/${datasetId}/versions/${versionNumber}/preprocess`,
+      { method: "POST", body: JSON.stringify(config) }
+    ),
+  listPreprocessingRuns: (datasetId: string, versionNumber: number) =>
+    request<PreprocessingRun[]>(
+      `/datasets/${datasetId}/versions/${versionNumber}/preprocessing-runs`
+    ),
+  getPreprocessingDownloadUrl: (runId: string) =>
+    `${API_BASE_URL}/preprocessing-runs/${runId}/download`,
+
+  // Synthesis
+  listAlgorithms: () => request<AlgorithmInfo[]>("/synthesis/algorithms"),
+  runSynthesis: (
+    datasetId: string,
+    versionNumber: number,
+    payload: {
+      algorithm: string;
+      num_rows: number;
+      random_seed?: number | null;
+      parameters: Record<string, unknown>;
+      output_format: "parquet" | "csv";
+    }
+  ) =>
+    request<SynthesisRun>(
+      `/datasets/${datasetId}/versions/${versionNumber}/synthesize`,
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
+  listAllSynthesisRuns: () => request<SynthesisRun[]>("/synthesis-runs"),
+  listVersionSynthesisRuns: (datasetId: string, versionNumber: number) =>
+    request<SynthesisRun[]>(
+      `/datasets/${datasetId}/versions/${versionNumber}/synthesis-runs`
+    ),
+  getSynthesisRun: (runId: string) =>
+    request<SynthesisRun>(`/synthesis-runs/${runId}`),
+  getSynthesisDownloadUrl: (runId: string) =>
+    `${API_BASE_URL}/synthesis-runs/${runId}/download`,
+
+  // Evaluation
+  runEvaluation: (synthesisRunId: string) =>
+    request<EvaluationRun>(`/synthesis-runs/${synthesisRunId}/evaluate`, {
+      method: "POST",
+    }),
+  listAllEvaluationRuns: () => request<EvaluationRun[]>("/evaluation-runs"),
+  listSynthesisEvaluations: (synthesisRunId: string) =>
+    request<EvaluationRun[]>(`/synthesis-runs/${synthesisRunId}/evaluations`),
+  getEvaluationRun: (evaluationId: string) =>
+    request<EvaluationRun>(`/evaluation-runs/${evaluationId}`),
+};
