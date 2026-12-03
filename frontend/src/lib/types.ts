@@ -287,3 +287,64 @@ export interface UtilityEvaluationRun {
   completed_at: string | null;
   created_at: string;
 }
+
+
+export interface PrivacyEvaluationRun {
+  id: string;
+  synthesis_run_id: string;
+  status: string;
+  configuration: Record<string, unknown>;
+  risk_indicators: Record<string, string> | null;
+  results: {
+    common_columns: string[];
+    risk_indicators: Record<string, string>;
+    membership_inference: {
+      applicable: boolean;
+      risk_indicator?: string;
+      attack_accuracy?: number;
+      roc_auc?: number;
+      attack_advantage?: number;
+      calibrated_threshold?: number;
+      sample_sizes?: Record<string, number>;
+      assumptions?: string;
+      reason?: string;
+    };
+    nearest_neighbor: {
+      applicable: boolean;
+      risk_indicator?: string;
+      exact_match_count?: number;
+      exact_match_rate?: number;
+      close_match_count?: number;
+      close_match_rate?: number;
+      min_dcr?: number;
+      median_dcr?: number;
+      dcr_split_ratio?: number;
+      note?: string;
+      reason?: string;
+    };
+    attribute_inference: {
+      applicable: boolean;
+      reason?: string;
+      attributes: Record<
+        string,
+        {
+          applicable: boolean;
+          task_type?: string;
+          metric?: string;
+          attack_score?: number;
+          baseline_score?: number;
+          inference_advantage?: number;
+          risk_indicator?: string;
+          reason?: string;
+        }
+      >;
+    };
+    limitations: string[];
+    privacy_notice: string;
+  } | null;
+  privacy_notice: string;
+  error_message: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}

@@ -5,6 +5,7 @@ import type {
   EvaluationRun,
   Organization,
   PreprocessingRun,
+  PrivacyEvaluationRun,
   ProfilingRunDetail,
   ProfilingRunSummary,
   Project,
@@ -193,4 +194,23 @@ export const api = {
   listAllUtilityRuns: () => request<UtilityEvaluationRun[]>("/utility-runs"),
   getUtilityRun: (utilityId: string) =>
     request<UtilityEvaluationRun>(`/utility-runs/${utilityId}`),
+
+  // Privacy Attacks & Leakage Evaluation
+  runPrivacyEvaluation: (
+    synthesisRunId: string,
+    payload: {
+      sensitive_columns?: string[] | null;
+      quasi_identifier_columns?: string[] | null;
+      holdout_ratio?: number;
+      nn_distance_threshold?: number;
+      random_seed?: number;
+    }
+  ) =>
+    request<PrivacyEvaluationRun>(
+      `/synthesis-runs/${synthesisRunId}/evaluate-privacy`,
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
+  listAllPrivacyRuns: () => request<PrivacyEvaluationRun[]>("/privacy-runs"),
+  getPrivacyRun: (privacyId: string) =>
+    request<PrivacyEvaluationRun>(`/privacy-runs/${privacyId}`),
 };

@@ -4,6 +4,7 @@ from app.models.evaluation_run import EvaluationRun
 from app.models.organization import Organization
 from app.models.organization_member import OrganizationMember
 from app.models.preprocessing_run import PreprocessingRun
+from app.models.privacy_evaluation_run import PrivacyEvaluationRun
 from app.models.profiling_run import ProfilingMetric, ProfilingRun
 from app.models.project import Project
 from app.models.synthesis_run import SynthesisRun
@@ -23,4 +24,5 @@ __all__ = [
     "SynthesisRun",
     "EvaluationRun",
     "UtilityEvaluationRun",
+    "PrivacyEvaluationRun",
 ]

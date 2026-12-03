@@ -7,6 +7,7 @@ from app.api.v1 import (
     health,
     organizations,
     preprocessing,
+    privacy,
     profiling,
     projects,
     synthesis,
@@ -63,3 +64,4 @@ app.include_router(preprocessing.router, prefix="/api/v1")
 app.include_router(synthesis.router, prefix="/api/v1")
 app.include_router(evaluation.router, prefix="/api/v1")
 app.include_router(utility.router, prefix="/api/v1")
+app.include_router(privacy.router, prefix="/api/v1")

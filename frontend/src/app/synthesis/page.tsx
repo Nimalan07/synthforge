@@ -35,6 +35,7 @@ export default function SynthesisPage() {
   const [evaluatingId, setEvaluatingId] = useState<string | null>(null);
   const [utilityTarget, setUtilityTarget] = useState("purchased");
   const [utilityRunId, setUtilityRunId] = useState<string | null>(null);
+  const [privacyRunId, setPrivacyRunId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -133,6 +134,23 @@ export default function SynthesisPage() {
       );
     } finally {
       setUtilityRunId(null);
+    }
+  }
+
+  async function handleEvaluatePrivacy(runId: string) {
+    setPrivacyRunId(runId);
+    setFormError(null);
+    try {
+      const p = await api.runPrivacyEvaluation(runId, {
+        sensitive_columns: utilityTarget.trim() ? [utilityTarget.trim()] : null,
+      });
+      router.push(`/privacy/${p.id}`);
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : "Privacy evaluation failed"
+      );
+    } finally {
+      setPrivacyRunId(null);
     }
   }
 
@@ -485,6 +503,15 @@ export default function SynthesisPage() {
                         {utilityRunId === run.id
                           ? "Running TSTR..."
                           : "Evaluate ML Utility"}
+                      </button>
+                      <button
+                        onClick={() => void handleEvaluatePrivacy(run.id)}
+                        disabled={privacyRunId === run.id}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+                      >
+                        {privacyRunId === run.id
+                          ? "Running Attacks..."
+                          : "Evaluate Privacy"}
                       </button>
                     </div>
                   )}
