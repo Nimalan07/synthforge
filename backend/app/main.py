@@ -2,6 +2,7 @@ from fastapi import FastAPI
 
 from app.api.v1 import (
     datasets,
+    evaluation,
     health,
     organizations,
     preprocessing,
@@ -47,3 +48,4 @@ app.include_router(datasets.router, prefix="/api/v1")
 app.include_router(profiling.router, prefix="/api/v1")
 app.include_router(preprocessing.router, prefix="/api/v1")
 app.include_router(synthesis.router, prefix="/api/v1")
+app.include_router(evaluation.router, prefix="/api/v1")
