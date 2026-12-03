@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import {
   Activity,
   Database,
+  GitCompare,
   LayoutDashboard,
   Settings,
   Sparkles,
@@ -15,6 +16,7 @@ const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/datasets", label: "Datasets", icon: Database },
   { href: "/synthesis", label: "Synthesis", icon: Sparkles },
+  { href: "/comparison", label: "Trade-off Lab", icon: GitCompare },
   { href: "/settings", label: "Workspace & Settings", icon: Settings },
 ];
 

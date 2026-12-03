@@ -1,5 +1,6 @@
 import type {
   AlgorithmInfo,
+  ComparisonResponse,
   Dataset,
   DatasetVersion,
   EvaluationRun,
@@ -213,4 +214,19 @@ export const api = {
   listAllPrivacyRuns: () => request<PrivacyEvaluationRun[]>("/privacy-runs"),
   getPrivacyRun: (privacyId: string) =>
     request<PrivacyEvaluationRun>(`/privacy-runs/${privacyId}`),
+
+  // Experiment Comparison & Pareto Trade-off
+  compareExperiments: (
+    datasetId: string,
+    versionNumber: number,
+    params?: { privacy_axis?: string; algorithm?: string }
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.privacy_axis) qs.set("privacy_axis", params.privacy_axis);
+    if (params?.algorithm) qs.set("algorithm", params.algorithm);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<ComparisonResponse>(
+      `/datasets/${datasetId}/versions/${versionNumber}/compare${suffix}`
+    );
+  },
 };

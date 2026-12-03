@@ -348,3 +348,59 @@ export interface PrivacyEvaluationRun {
   completed_at: string | null;
   created_at: string;
 }
+
+
+export interface ExperimentComparisonItem {
+  synthesis_run_id: string;
+  dataset_version_id: string;
+  algorithm: string;
+  requested_rows: number;
+  generated_rows: number | null;
+  configuration: Record<string, unknown>;
+  created_at: string;
+  fidelity: {
+    evaluation_id: string;
+    overall_score: number | null;
+    numerical_similarity: number | null;
+    categorical_similarity: number | null;
+    correlation_similarity: number | null;
+    missingness_similarity: number | null;
+  } | null;
+  utility: {
+    utility_id: string;
+    utility_score: number | null;
+    tstr_to_trtr_ratio: number | null;
+    task_type: string;
+    target_column: string;
+    model_family: string;
+  } | null;
+  privacy: {
+    privacy_id: string;
+    risk_indicators: Record<string, string> | null;
+    mia_roc_auc: number | null;
+    mia_advantage: number | null;
+    nn_exact_match_rate: number | null;
+    nn_close_match_rate: number | null;
+    nn_min_dcr: number | null;
+    attr_max_advantage: number | null;
+  } | null;
+  selected_privacy_risk: number | null;
+  is_complete_for_tradeoff: boolean;
+  is_pareto_optimal: boolean;
+  dominated_by: string[];
+}
+
+export interface ComparisonResponse {
+  dataset_id: string;
+  version_number: number;
+  dataset_version_id: string;
+  privacy_axis: string;
+  privacy_axis_label: string;
+  supported_privacy_axes: Record<string, string>;
+  total_runs: number;
+  comparable_runs: number;
+  pareto_frontier_ids: string[];
+  items: ExperimentComparisonItem[];
+  warnings: string[];
+  privacy_notice: string;
+}
