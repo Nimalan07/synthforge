@@ -27,6 +27,7 @@ export default function SynthesisPage() {
   const [epochs, setEpochs] = useState(100);
   const [batchSize, setBatchSize] = useState(100);
   const [pac, setPac] = useState(10);
+  const [lossFactor, setLossFactor] = useState(2);
   const [enableGpu, setEnableGpu] = useState(false);
   const [outputFormat, setOutputFormat] = useState<"parquet" | "csv">("parquet");
 
@@ -75,6 +76,11 @@ export default function SynthesisPage() {
         baseParams.epochs = epochs;
         baseParams.batch_size = batchSize;
         baseParams.pac = pac;
+        baseParams.enable_gpu = enableGpu;
+      } else if (algorithm === "tvae") {
+        baseParams.epochs = epochs;
+        baseParams.batch_size = batchSize;
+        baseParams.loss_factor = lossFactor;
         baseParams.enable_gpu = enableGpu;
       }
       await api.runSynthesis(selectedDatasetId, selectedVersion, {
@@ -268,10 +274,12 @@ export default function SynthesisPage() {
             </label>
           </div>
 
-          {algorithm === "ctgan" && (
+          {(algorithm === "ctgan" || algorithm === "tvae") && (
             <div className="space-y-3 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
               <div className="text-xs font-semibold text-cyan-300">
-                CTGAN Hyperparameters
+                {algorithm === "ctgan"
+                  ? "CTGAN Hyperparameters"
+                  : "TVAE Hyperparameters"}
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <div>
@@ -294,24 +302,39 @@ export default function SynthesisPage() {
                   <input
                     type="number"
                     min={2}
-                    step={2}
+                    step={algorithm === "ctgan" ? 2 : 1}
                     value={batchSize}
                     onChange={(e) => setBatchSize(Number(e.target.value))}
                     className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
                   />
                 </div>
-                <div>
-                  <label className="block text-[11px] text-slate-400">
-                    PAC
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={pac}
-                    onChange={(e) => setPac(Number(e.target.value))}
-                    className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
-                  />
-                </div>
+                {algorithm === "ctgan" ? (
+                  <div>
+                    <label className="block text-[11px] text-slate-400">
+                      PAC
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={pac}
+                      onChange={(e) => setPac(Number(e.target.value))}
+                      className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-[11px] text-slate-400">
+                      Loss Factor
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={lossFactor}
+                      onChange={(e) => setLossFactor(Number(e.target.value))}
+                      className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                    />
+                  </div>
+                )}
               </div>
               <label className="flex items-center gap-2 text-xs text-slate-300">
                 <input
@@ -327,7 +350,7 @@ export default function SynthesisPage() {
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200 flex gap-2">
             <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
             <span>
-              Neither Gaussian Copula nor CTGAN provides differential privacy. Evaluate privacy before external release.
+              Gaussian Copula, CTGAN, and TVAE do not provide differential privacy. Evaluate privacy before external release.
             </span>
           </div>
 
@@ -341,6 +364,8 @@ export default function SynthesisPage() {
             {submitting
               ? algorithm === "ctgan"
                 ? "Training CTGAN & Generating..."
+                : algorithm === "tvae"
+                ? "Training TVAE & Generating..."
                 : "Generating Synthetic Data..."
               : "Generate Synthetic Data"}
           </button>

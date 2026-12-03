@@ -10,7 +10,9 @@ from synthforge_engine.synthesis.schemas import (
     CTGANConfig,
     GaussianCopulaConfig,
     SynthesisRequest,
+    TVAEConfig,
 )
+from synthforge_engine.synthesis.tvae import TVAESynthesizer
 
 
 @dataclass(frozen=True)
@@ -144,7 +146,10 @@ register_generator(
     GeneratorSpec(
         name="tvae",
         display_name="TVAE",
-        status="planned",
+        status="available",
         description="Tabular Variational Autoencoder for continuous and discrete data.",
+        generator_class=TVAESynthesizer,
+        config_class=TVAEConfig,
+        privacy_notice="TVAE does not provide differential privacy.",
     )
 )

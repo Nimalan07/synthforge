@@ -57,6 +57,34 @@ class CTGANConfig:
 
 
 @dataclass
+class TVAEConfig:
+    num_rows: int | None = None
+    epochs: int = 100
+    batch_size: int = 100
+    loss_factor: int = 2
+    random_seed: int | None = 42
+    enable_gpu: bool = False
+    exclude_identifiers: bool = True
+    preserve_missingness: bool = True
+
+    def __post_init__(self) -> None:
+        if self.num_rows is not None and (
+            self.num_rows <= 0 or self.num_rows > MAX_SYNTHESIS_ROWS
+        ):
+            raise ValueError(
+                f"num_rows must be between 1 and {MAX_SYNTHESIS_ROWS}"
+            )
+        if self.epochs <= 0 or self.epochs > MAX_CTGAN_EPOCHS:
+            raise ValueError(
+                f"epochs must be between 1 and {MAX_CTGAN_EPOCHS}"
+            )
+        if self.batch_size <= 0:
+            raise ValueError("batch_size must be a positive integer")
+        if self.loss_factor <= 0:
+            raise ValueError("loss_factor must be a positive integer")
+
+
+@dataclass
 class SynthesisRequest:
     algorithm: str
     num_rows: int

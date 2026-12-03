@@ -19,18 +19,22 @@ from synthforge_engine.synthesis.schemas import (
     GaussianCopulaConfig,
     SynthesisRequest,
     SynthesisResult,
+    TVAEConfig,
 )
+from synthforge_engine.synthesis.tvae import TVAESynthesizer
 
 __all__ = [
     "BaseSynthesizer",
     "GaussianCopulaConfig",
     "CTGANConfig",
+    "TVAEConfig",
     "SynthesisRequest",
     "SynthesisResult",
     "NumericalMarginal",
     "CategoricalMarginal",
     "GaussianCopulaSynthesizer",
     "CTGANSynthesizer",
+    "TVAESynthesizer",
     "GeneratorSpec",
     "register_generator",
     "get_generator",
