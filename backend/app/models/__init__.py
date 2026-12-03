@@ -8,6 +8,7 @@ from app.models.profiling_run import ProfilingMetric, ProfilingRun
 from app.models.project import Project
 from app.models.synthesis_run import SynthesisRun
 from app.models.user import User
+from app.models.utility_evaluation_run import UtilityEvaluationRun
 
 __all__ = [
     "User",
@@ -21,4 +22,5 @@ __all__ = [
     "PreprocessingRun",
     "SynthesisRun",
     "EvaluationRun",
+    "UtilityEvaluationRun",
 ]

@@ -255,3 +255,35 @@ export interface EvaluationRun {
   completed_at: string | null;
   created_at: string;
 }
+
+
+export interface UtilityEvaluationRun {
+  id: string;
+  synthesis_run_id: string;
+  target_column: string;
+  task_type: string;
+  model_family: string;
+  status: string;
+  utility_score: number | null;
+  tstr_to_trtr_ratio: number | null;
+  results: {
+    target_column: string;
+    task_type: string;
+    model_family: string;
+    feature_columns: string[];
+    real_train_rows: number;
+    real_test_rows: number;
+    synthetic_train_rows: number;
+    trtr: Record<string, number | null>;
+    tstr: Record<string, number | null>;
+    primary_metric: string;
+    tstr_to_trtr_ratio: number;
+    utility_score: number;
+    privacy_notice: string;
+  } | null;
+  privacy_notice: string;
+  error_message: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}

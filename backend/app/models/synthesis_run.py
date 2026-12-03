@@ -85,3 +85,9 @@ class SynthesisRun(Base):
         cascade="all, delete-orphan",
         order_by="EvaluationRun.created_at.desc()",
     )
+    utility_evaluation_runs = relationship(
+        "UtilityEvaluationRun",
+        back_populates="synthesis_run",
+        cascade="all, delete-orphan",
+        order_by="UtilityEvaluationRun.created_at.desc()",
+    )

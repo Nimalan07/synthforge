@@ -11,6 +11,7 @@ from app.api.v1 import (
     projects,
     synthesis,
     users,
+    utility,
 )
 from app.core.config import settings
 
@@ -61,3 +62,4 @@ app.include_router(profiling.router, prefix="/api/v1")
 app.include_router(preprocessing.router, prefix="/api/v1")
 app.include_router(synthesis.router, prefix="/api/v1")
 app.include_router(evaluation.router, prefix="/api/v1")
+app.include_router(utility.router, prefix="/api/v1")

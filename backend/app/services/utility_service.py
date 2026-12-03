@@ -1,0 +1,140 @@
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from synthforge_engine.utility import UtilityConfig, evaluate_utility_files
+
+from app.models import DatasetVersion, SynthesisRun, UtilityEvaluationRun
+from app.schemas.utility import UtilityEvaluationRequest
+from app.storage.local import LocalStorage
+
+storage = LocalStorage()
+
+
+def _serialize_utility(run: UtilityEvaluationRun) -> dict[str, Any]:
+    results = run.results or {}
+    return {
+        "id": run.id,
+        "synthesis_run_id": run.synthesis_run_id,
+        "target_column": run.target_column,
+        "task_type": run.task_type,
+        "model_family": run.model_family,
+        "status": run.status,
+        "utility_score": run.utility_score,
+        "tstr_to_trtr_ratio": run.tstr_to_trtr_ratio,
+        "results": run.results,
+        "privacy_notice": results.get(
+            "privacy_notice",
+            "High downstream ML utility (TSTR) does not establish privacy protection.",
+        ),
+        "error_message": run.error_message,
+        "started_at": run.started_at,
+        "completed_at": run.completed_at,
+        "created_at": run.created_at,
+    }
+
+
+def run_utility_evaluation(
+    synthesis_run_id: uuid.UUID,
+    payload: UtilityEvaluationRequest,
+    db: Session,
+) -> dict[str, Any]:
+    syn_run = db.get(SynthesisRun, synthesis_run_id)
+    if syn_run is None:
+        raise HTTPException(status_code=404, detail="Synthesis run not found")
+    if syn_run.status != "succeeded" or not syn_run.artifact_key:
+        raise HTTPException(
+            status_code=422,
+            detail="Cannot evaluate utility for a synthesis run that did not succeed",
+        )
+
+    version = db.get(DatasetVersion, syn_run.dataset_version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Source dataset version not found")
+
+    real_path = storage.get_path(version.storage_key)
+    syn_path = storage.get_path(syn_run.artifact_key)
+    if not real_path.is_file() or not syn_path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Dataset artifact file not found on storage",
+        )
+
+    try:
+        cfg = UtilityConfig(
+            target_column=payload.target_column,
+            task_type=payload.task_type,
+            test_size=payload.test_size,
+            random_seed=payload.random_seed,
+            model_family=payload.model_family,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    eval_run = UtilityEvaluationRun(
+        synthesis_run_id=syn_run.id,
+        target_column=cfg.target_column,
+        task_type=cfg.task_type,
+        model_family=cfg.model_family,
+        status="running",
+        started_at=datetime.now(timezone.utc),
+    )
+    db.add(eval_run)
+    db.commit()
+    db.refresh(eval_run)
+
+    try:
+        report = evaluate_utility_files(
+            real_path=real_path,
+            synthetic_path=syn_path,
+            config=cfg,
+            real_format=version.file_format,
+            synthetic_format=syn_run.artifact_format,
+        )
+        eval_run.status = "succeeded"
+        eval_run.task_type = report["task_type"]
+        eval_run.utility_score = report["utility_score"]
+        eval_run.tstr_to_trtr_ratio = report["tstr_to_trtr_ratio"]
+        eval_run.results = report
+        eval_run.completed_at = datetime.now(timezone.utc)
+
+        db.commit()
+        db.refresh(eval_run)
+        return _serialize_utility(eval_run)
+    except Exception as exc:
+        db.rollback()
+        failed = db.get(UtilityEvaluationRun, eval_run.id)
+        if failed is not None:
+            failed.status = "failed"
+            failed.error_message = str(exc)
+            failed.completed_at = datetime.now(timezone.utc)
+            db.commit()
+        raise HTTPException(
+            status_code=422,
+            detail=f"Utility evaluation failed: {str(exc)}",
+        )
+
+
+def get_utility_run(utility_id: uuid.UUID, db: Session) -> dict[str, Any]:
+    run = db.get(UtilityEvaluationRun, utility_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Utility evaluation run not found")
+    return _serialize_utility(run)
+
+
+def list_utility_runs_for_synthesis(
+    synthesis_run_id: uuid.UUID,
+    db: Session,
+) -> list[dict[str, Any]]:
+    syn_run = db.get(SynthesisRun, synthesis_run_id)
+    if syn_run is None:
+        raise HTTPException(status_code=404, detail="Synthesis run not found")
+    runs = db.scalars(
+        select(UtilityEvaluationRun)
+        .where(UtilityEvaluationRun.synthesis_run_id == synthesis_run_id)
+        .order_by(UtilityEvaluationRun.created_at.desc())
+    ).all()
+    return [_serialize_utility(r) for r in runs]

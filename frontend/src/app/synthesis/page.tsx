@@ -33,6 +33,8 @@ export default function SynthesisPage() {
 
   const [submitting, setSubmitting] = useState(false);
   const [evaluatingId, setEvaluatingId] = useState<string | null>(null);
+  const [utilityTarget, setUtilityTarget] = useState("purchased");
+  const [utilityRunId, setUtilityRunId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -108,6 +110,29 @@ export default function SynthesisPage() {
       setFormError(err instanceof Error ? err.message : "Evaluation failed");
     } finally {
       setEvaluatingId(null);
+    }
+  }
+
+  async function handleEvaluateUtility(runId: string) {
+    if (!utilityTarget.trim()) {
+      setFormError("Enter a target column name for ML utility evaluation");
+      return;
+    }
+    setUtilityRunId(runId);
+    setFormError(null);
+    try {
+      const u = await api.runUtilityEvaluation(runId, {
+        target_column: utilityTarget.trim(),
+        task_type: "auto",
+        model_family: "random_forest",
+      });
+      router.push(`/utility/${u.id}`);
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : "Utility evaluation failed"
+      );
+    } finally {
+      setUtilityRunId(null);
     }
   }
 
@@ -373,9 +398,21 @@ export default function SynthesisPage() {
 
         {/* Synthesis Runs History */}
         <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 lg:col-span-2">
-          <h2 className="text-sm font-semibold text-white">
-            Synthesis Run History
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-white">
+              Synthesis Run History
+            </h2>
+            <div className="flex items-center gap-2 text-xs">
+              <label className="text-slate-400">ML Utility Target:</label>
+              <input
+                type="text"
+                value={utilityTarget}
+                onChange={(e) => setUtilityTarget(e.target.value)}
+                placeholder="target column"
+                className="w-36 rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-white"
+              />
+            </div>
+          </div>
 
           {error && <p className="mt-3 text-xs text-rose-400">{error}</p>}
 
@@ -439,6 +476,15 @@ export default function SynthesisPage() {
                         {evaluatingId === run.id
                           ? "Evaluating..."
                           : "Evaluate Fidelity"}
+                      </button>
+                      <button
+                        onClick={() => void handleEvaluateUtility(run.id)}
+                        disabled={utilityRunId === run.id}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"
+                      >
+                        {utilityRunId === run.id
+                          ? "Running TSTR..."
+                          : "Evaluate ML Utility"}
                       </button>
                     </div>
                   )}

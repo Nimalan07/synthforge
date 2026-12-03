@@ -10,6 +10,7 @@ import type {
   Project,
   SynthesisRun,
   User,
+  UtilityEvaluationRun,
 } from "./types";
 
 const API_BASE_URL =
@@ -173,4 +174,23 @@ export const api = {
     request<EvaluationRun[]>(`/synthesis-runs/${synthesisRunId}/evaluations`),
   getEvaluationRun: (evaluationId: string) =>
     request<EvaluationRun>(`/evaluation-runs/${evaluationId}`),
+
+  // Downstream ML Utility (TSTR vs TRTR)
+  runUtilityEvaluation: (
+    synthesisRunId: string,
+    payload: {
+      target_column: string;
+      task_type?: "auto" | "classification" | "regression";
+      model_family?: "random_forest" | "linear";
+      test_size?: number;
+      random_seed?: number;
+    }
+  ) =>
+    request<UtilityEvaluationRun>(
+      `/synthesis-runs/${synthesisRunId}/evaluate-utility`,
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
+  listAllUtilityRuns: () => request<UtilityEvaluationRun[]>("/utility-runs"),
+  getUtilityRun: (utilityId: string) =>
+    request<UtilityEvaluationRun>(`/utility-runs/${utilityId}`),
 };
