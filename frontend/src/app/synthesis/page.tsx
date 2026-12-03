@@ -24,6 +24,10 @@ export default function SynthesisPage() {
   const [randomSeed, setRandomSeed] = useState<string>("42");
   const [excludeIdentifiers, setExcludeIdentifiers] = useState(true);
   const [preserveMissingness, setPreserveMissingness] = useState(true);
+  const [epochs, setEpochs] = useState(100);
+  const [batchSize, setBatchSize] = useState(100);
+  const [pac, setPac] = useState(10);
+  const [enableGpu, setEnableGpu] = useState(false);
   const [outputFormat, setOutputFormat] = useState<"parquet" | "csv">("parquet");
 
   const [submitting, setSubmitting] = useState(false);
@@ -63,14 +67,21 @@ export default function SynthesisPage() {
     setSubmitting(true);
     setFormError(null);
     try {
+      const baseParams: Record<string, unknown> = {
+        exclude_identifiers: excludeIdentifiers,
+        preserve_missingness: preserveMissingness,
+      };
+      if (algorithm === "ctgan") {
+        baseParams.epochs = epochs;
+        baseParams.batch_size = batchSize;
+        baseParams.pac = pac;
+        baseParams.enable_gpu = enableGpu;
+      }
       await api.runSynthesis(selectedDatasetId, selectedVersion, {
         algorithm,
         num_rows: numRows,
         random_seed: randomSeed.trim() === "" ? null : Number(randomSeed),
-        parameters: {
-          exclude_identifiers: excludeIdentifiers,
-          preserve_missingness: preserveMissingness,
-        },
+        parameters: baseParams,
         output_format: outputFormat,
       });
       await refresh();
@@ -257,10 +268,66 @@ export default function SynthesisPage() {
             </label>
           </div>
 
+          {algorithm === "ctgan" && (
+            <div className="space-y-3 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+              <div className="text-xs font-semibold text-cyan-300">
+                CTGAN Hyperparameters
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] text-slate-400">
+                    Epochs
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={2000}
+                    value={epochs}
+                    onChange={(e) => setEpochs(Number(e.target.value))}
+                    className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400">
+                    Batch Size
+                  </label>
+                  <input
+                    type="number"
+                    min={2}
+                    step={2}
+                    value={batchSize}
+                    onChange={(e) => setBatchSize(Number(e.target.value))}
+                    className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400">
+                    PAC
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={pac}
+                    onChange={(e) => setPac(Number(e.target.value))}
+                    className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                  />
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={enableGpu}
+                  onChange={(e) => setEnableGpu(e.target.checked)}
+                />
+                Enable GPU acceleration (off by default)
+              </label>
+            </div>
+          )}
+
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200 flex gap-2">
             <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
             <span>
-              Gaussian Copula is not differentially private. Evaluate privacy before external release.
+              Neither Gaussian Copula nor CTGAN provides differential privacy. Evaluate privacy before external release.
             </span>
           </div>
 
@@ -271,7 +338,11 @@ export default function SynthesisPage() {
             disabled={!selectedDatasetId || submitting}
             className="w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
           >
-            {submitting ? "Generating Synthetic Data..." : "Generate Synthetic Data"}
+            {submitting
+              ? algorithm === "ctgan"
+                ? "Training CTGAN & Generating..."
+                : "Generating Synthetic Data..."
+              : "Generate Synthetic Data"}
           </button>
         </form>
 

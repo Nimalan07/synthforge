@@ -10,7 +10,7 @@ from app.core.config import settings
 from app.core.database import SessionLocal
 from app.main import app
 from app.models import Organization, SynthesisRun, User
-from app.services import synthesis_service
+from app.services import evaluation_service, synthesis_service
 from app.services.dataset import manager as dataset_manager
 from app.storage.local import LocalStorage
 
@@ -22,6 +22,7 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setattr(dataset_manager, "storage", temp_storage)
     monkeypatch.setattr(datasets_api, "storage", temp_storage)
     monkeypatch.setattr(synthesis_service, "storage", temp_storage)
+    monkeypatch.setattr(evaluation_service, "storage", temp_storage)
     return TestClient(app)
 
 
@@ -71,7 +72,7 @@ def test_list_available_algorithms(isolated_env):
     assert res.status_code == 200
     algos = {a["name"]: a for a in res.json()}
     assert algos["gaussian_copula"]["status"] == "available"
-    assert algos["ctgan"]["status"] == "planned"
+    assert algos["ctgan"]["status"] == "available"
     assert algos["tvae"]["status"] == "planned"
 
 
@@ -196,3 +197,54 @@ def test_failed_generation_records_failure_and_blocks_download(
 
     dl = isolated_env.get(f"/api/v1/synthesis-runs/{runs[0]['id']}/download")
     assert dl.status_code == 404
+
+
+def test_ctgan_synthesis_download_and_evaluation(isolated_env, project_id):
+    rows = [
+        f"{i},{22 + (i % 35)},{30000 + (i % 10) * 5000},{'IT' if i % 2 == 0 else 'HR'}"
+        for i in range(1, 26)
+    ]
+    csv_bytes = ("customer_id,age,salary,department\n" + "\n".join(rows) + "\n").encode(
+        "utf-8"
+    )
+    up = isolated_env.post(
+        f"/api/v1/projects/{project_id}/datasets",
+        files={"file": ("ctgan_emp.csv", csv_bytes, "text/csv")},
+    )
+    assert up.status_code == 201
+    dataset_id = up.json()["id"]
+
+    syn_res = isolated_env.post(
+        f"/api/v1/datasets/{dataset_id}/versions/1/synthesize",
+        json={
+            "algorithm": "ctgan",
+            "num_rows": 20,
+            "random_seed": 42,
+            "parameters": {
+                "epochs": 2,
+                "batch_size": 20,
+                "pac": 10,
+                "enable_gpu": False,
+                "exclude_identifiers": True,
+                "preserve_missingness": True,
+            },
+        },
+    )
+    assert syn_res.status_code == 201
+    run = syn_res.json()
+    run_id = run["id"]
+    assert run["algorithm"] == "ctgan"
+    assert run["status"] == "succeeded"
+    assert run["generated_rows"] == 20
+    assert "not provide differential privacy" in run["privacy_notice"].lower()
+
+    dl = isolated_env.get(f"/api/v1/synthesis-runs/{run_id}/download")
+    assert dl.status_code == 200
+    syn_df = pd.read_parquet(io.BytesIO(dl.content))
+    assert len(syn_df) == 20
+    assert "customer_id" not in syn_df.columns
+
+    ev = isolated_env.post(f"/api/v1/synthesis-runs/{run_id}/evaluate")
+    assert ev.status_code == 201
+    assert ev.json()["status"] == "succeeded"
+    assert 0.0 <= ev.json()["overall_score"] <= 100.0

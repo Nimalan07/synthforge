@@ -14,7 +14,7 @@ from synthforge_engine.synthesis import (
 def test_list_generators_includes_available_and_planned():
     gens = {g["name"]: g for g in list_generators()}
     assert gens["gaussian_copula"]["status"] == "available"
-    assert gens["ctgan"]["status"] == "planned"
+    assert gens["ctgan"]["status"] == "available"
     assert gens["tvae"]["status"] == "planned"
 
 
@@ -34,7 +34,7 @@ def test_unknown_and_planned_generators_rejected():
         get_generator("nonexistent_algo")
 
     with pytest.raises(ValueError, match="planned"):
-        get_generator("ctgan")
+        get_generator("tvae")
 
 
 def test_build_generator_validates_parameters():

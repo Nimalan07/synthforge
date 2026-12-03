@@ -4,8 +4,10 @@ from typing import Any
 
 from synthforge_engine.ingestion.loader import load_dataset
 from synthforge_engine.synthesis.base import BaseSynthesizer
+from synthforge_engine.synthesis.ctgan import CTGANSynthesizer
 from synthforge_engine.synthesis.gaussian_copula import GaussianCopulaSynthesizer
 from synthforge_engine.synthesis.schemas import (
+    CTGANConfig,
     GaussianCopulaConfig,
     SynthesisRequest,
 )
@@ -131,8 +133,11 @@ register_generator(
     GeneratorSpec(
         name="ctgan",
         display_name="CTGAN",
-        status="planned",
-        description="Conditional Tabular GAN for complex mixed-type distributions.",
+        status="available",
+        description="Conditional Tabular GAN for complex mixed-type and imbalanced distributions.",
+        generator_class=CTGANSynthesizer,
+        config_class=CTGANConfig,
+        privacy_notice="CTGAN does not provide differential privacy.",
     )
 )
 register_generator(

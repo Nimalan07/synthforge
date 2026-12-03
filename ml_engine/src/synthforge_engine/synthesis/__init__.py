@@ -1,4 +1,5 @@
 from synthforge_engine.synthesis.base import BaseSynthesizer
+from synthforge_engine.synthesis.ctgan import CTGANSynthesizer
 from synthforge_engine.synthesis.gaussian_copula import GaussianCopulaSynthesizer
 from synthforge_engine.synthesis.marginal import (
     CategoricalMarginal,
@@ -14,6 +15,7 @@ from synthforge_engine.synthesis.registry import (
     run_synthesis_file,
 )
 from synthforge_engine.synthesis.schemas import (
+    CTGANConfig,
     GaussianCopulaConfig,
     SynthesisRequest,
     SynthesisResult,
@@ -22,11 +24,13 @@ from synthforge_engine.synthesis.schemas import (
 __all__ = [
     "BaseSynthesizer",
     "GaussianCopulaConfig",
+    "CTGANConfig",
     "SynthesisRequest",
     "SynthesisResult",
     "NumericalMarginal",
     "CategoricalMarginal",
     "GaussianCopulaSynthesizer",
+    "CTGANSynthesizer",
     "GeneratorSpec",
     "register_generator",
     "get_generator",
