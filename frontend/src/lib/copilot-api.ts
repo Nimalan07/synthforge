@@ -46,12 +46,17 @@ export interface CopilotCapability {
 async function copilotFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
+    credentials: "include",
     headers: {
+      "X-Requested-With": "XMLHttpRequest",
       "Content-Type": "application/json",
       ...init?.headers,
     },
   });
   if (!res.ok) {
+    if (res.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("synthforge:unauthorized"));
+    }
     let detail = `Request failed (${res.status})`;
     try {
       const data = await res.json();

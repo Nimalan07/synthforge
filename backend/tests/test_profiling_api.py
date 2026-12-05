@@ -11,6 +11,7 @@ from app.models import Organization, User
 from app.services import profiling_service
 from app.services.dataset import manager as dataset_manager
 from app.storage.local import LocalStorage
+from tests.auth_helpers import authenticate_test_client
 
 
 @pytest.fixture()
@@ -26,15 +27,11 @@ def isolated_env(tmp_path, monkeypatch):
 @pytest.fixture()
 def project_id(isolated_env):
     suffix = uuid.uuid4().hex[:8]
-    r_user = isolated_env.post(
-        "/api/v1/users/",
-        json={
-            "email": f"prof_{suffix}@synthforge.dev",
-            "display_name": "Profiler Tester",
-        },
+    user_id = authenticate_test_client(
+        isolated_env,
+        f"prof_{suffix}@synthforge.dev",
+        "Profiler Tester",
     )
-    assert r_user.status_code == 201
-    user_id = uuid.UUID(r_user.json()["id"])
 
     r_org = isolated_env.post(
         "/api/v1/organizations/",
@@ -119,7 +116,7 @@ def test_upload_profile_store_retrieve_workflow(isolated_env, project_id):
     assert run_detail.json()["report"]["dimensions"]["row_count"] == 5
 
 
-def test_profile_missing_dataset_version_returns_404(isolated_env):
+def test_profile_missing_dataset_version_returns_404(isolated_env, project_id):
     res = isolated_env.post(
         f"/api/v1/datasets/{uuid.uuid4()}/versions/1/profile"
     )

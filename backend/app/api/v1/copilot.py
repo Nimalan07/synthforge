@@ -1,12 +1,20 @@
 import json
+import uuid
 from typing import Any
 from urllib.request import urlopen
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.auth import READ_ROLES, get_current_user
 from app.core.database import get_db
-from app.models import Organization
+from app.core.tenant import (
+    authorize_dataset,
+    authorize_dp_run,
+    authorize_synthesis_run,
+    verify_org_membership,
+)
+from app.models import Dataset, DatasetVersion, Project, User
 from app.schemas.copilot import (
     CopilotCapability,
     CopilotChatRequest,
@@ -101,26 +109,47 @@ def get_copilot_capabilities() -> list[CopilotCapability]:
 def chat_with_copilot(
     payload: CopilotChatRequest,
     x_organization_id: str | None = Header(default=None),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> CopilotChatResponse:
-    resolved_org_id = payload.organization_id
-    if resolved_org_id is None and x_organization_id:
-        resolved_org_id = x_organization_id  # type: ignore[assignment]
+    supplied_org_id: uuid.UUID | None = payload.organization_id
+    if supplied_org_id is None and x_organization_id:
+        try:
+            supplied_org_id = uuid.UUID(x_organization_id.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid X-Organization-Id header")
+
+    resolved_org_id: uuid.UUID | None = None
+    if payload.synthesis_run_id is not None:
+        syn_run = authorize_synthesis_run(
+            db, current_user, payload.synthesis_run_id, READ_ROLES
+        )
+        ver = db.get(DatasetVersion, syn_run.dataset_version_id)
+        ds = db.get(Dataset, ver.dataset_id) if ver else None
+        proj = db.get(Project, ds.project_id) if ds else None
+        resolved_org_id = proj.organization_id if proj else None
+    elif payload.dp_run_id is not None:
+        dp_run = authorize_dp_run(db, current_user, payload.dp_run_id, READ_ROLES)
+        ver = db.get(DatasetVersion, dp_run.dataset_version_id)
+        ds = db.get(Dataset, ver.dataset_id) if ver else None
+        proj = db.get(Project, ds.project_id) if ds else None
+        resolved_org_id = proj.organization_id if proj else None
+    elif payload.dataset_id is not None:
+        _, proj = authorize_dataset(db, current_user, payload.dataset_id, READ_ROLES)
+        resolved_org_id = proj.organization_id
+    elif supplied_org_id is not None:
+        verify_org_membership(db, current_user, supplied_org_id, READ_ROLES)
+        resolved_org_id = supplied_org_id
 
     if (
-        payload.synthesis_run_id is not None
-        or payload.dp_run_id is not None
-        or payload.dataset_id is not None
-    ) and resolved_org_id is None:
+        supplied_org_id is not None
+        and resolved_org_id is not None
+        and supplied_org_id != resolved_org_id
+    ):
         raise HTTPException(
-            status_code=400,
-            detail="organization_id is required when querying experiment context",
+            status_code=403,
+            detail="Experiment does not belong to the specified organization",
         )
-
-    if resolved_org_id is not None:
-        org = db.get(Organization, resolved_org_id)
-        if org is None:
-            raise HTTPException(status_code=404, detail="Organization not found")
 
     try:
         state = invoke_copilot(

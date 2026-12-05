@@ -12,6 +12,7 @@ from app.main import app
 from app.models import Organization, Project, User
 from app.services.dataset import manager as dataset_manager
 from app.storage.local import LocalStorage
+from tests.auth_helpers import authenticate_test_client
 
 
 @pytest.fixture()
@@ -34,15 +35,11 @@ def project(client):
     user_id = None
     org_id = None
 
-    r_user = client.post(
-        "/api/v1/users/",
-        json={
-            "email": f"ds_{suffix}@synthforge.dev",
-            "display_name": "Dataset Tester",
-        },
+    user_id = authenticate_test_client(
+        client,
+        f"ds_{suffix}@synthforge.dev",
+        "Dataset Tester",
     )
-    assert r_user.status_code == 201
-    user_id = uuid.UUID(r_user.json()["id"])
 
     r_org = client.post(
         "/api/v1/organizations/",
@@ -186,7 +183,7 @@ def test_reject_malformed_csv_and_invalid_parquet(client, project):
     assert bad_parquet.status_code == 422
 
 
-def test_missing_project_and_dataset(client):
+def test_missing_project_and_dataset(client, project):
     r_proj = client.post(
         f"/api/v1/projects/{uuid.uuid4()}/datasets",
         files={"file": ("c.csv", b"id\n1\n", "text/csv")},

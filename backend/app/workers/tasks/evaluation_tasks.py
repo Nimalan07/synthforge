@@ -22,6 +22,7 @@ from app.workers.tasks._helpers import claim_queued_job, mark_job_failed
 @celery_app.task(
     bind=True,
     name="app.workers.tasks.evaluation_tasks.run_evaluation_job",
+    max_retries=2,
 )
 def run_evaluation_job(self, job_id: str) -> dict:
     parsed_id = uuid.UUID(job_id)
@@ -45,7 +46,11 @@ def run_evaluation_job(self, job_id: str) -> dict:
                 "skipped": "duplicate_evaluation_run",
             }
 
-        job = claim_queued_job(db, parsed_id)
+        redelivered = bool(
+            getattr(self.request, "retries", 0) > 0
+            or (getattr(self.request, "delivery_info", None) or {}).get("redelivered")
+        )
+        job = claim_queued_job(db, parsed_id, allow_redelivered_recovery=redelivered)
         if job is None:
             return {"job_id": job_id, "status": "skipped_duplicate"}
 

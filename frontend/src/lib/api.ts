@@ -35,13 +35,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${API_BASE_URL}${path}`;
   const res = await fetch(url, {
     ...init,
+    credentials: "include",
     headers: {
+      "X-Requested-With": "XMLHttpRequest",
       ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
       ...init?.headers,
     },
   });
 
   if (!res.ok) {
+    if (res.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("synthforge:unauthorized"));
+    }
     let detail = `Request failed with status ${res.status}`;
     try {
       const data = await res.json();
@@ -59,6 +64,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   baseUrl: API_BASE_URL,
+
+  // Auth
+  register: (body: { email: string; display_name: string; password: string }) =>
+    request<User>("/auth/register", { method: "POST", body: JSON.stringify(body) }),
+  login: (body: { email: string; password: string }) =>
+    request<{ access_token: string; token_type: string; user: User }>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  logout: () => request<{ status: string }>("/auth/logout", { method: "POST" }),
+  getMe: () =>
+    request<
+      User & {
+        memberships: { organization_id: string; role: string }[];
+      }
+    >("/auth/me"),
 
   // Health
   getHealth: () => request<{ status: string; application: string; version: string }>("/health"),

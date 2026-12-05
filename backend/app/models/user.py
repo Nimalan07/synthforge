@@ -24,6 +24,10 @@ class User(Base):
         String(120),
         nullable=False,
     )
+    password_hash: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         default=True,

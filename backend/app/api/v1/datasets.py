@@ -5,8 +5,14 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.auth import READ_ROLES, WRITE_ROLES, get_current_user
 from app.core.database import get_db
-from app.models import Dataset, DatasetVersion
+from app.core.tenant import (
+    authorize_dataset,
+    authorize_dataset_version,
+    authorize_project,
+)
+from app.models import Dataset, DatasetVersion, User
 from app.schemas.dataset import DatasetRead, DatasetVersionRead
 from app.services.dataset.manager import (
     create_dataset,
@@ -26,8 +32,10 @@ storage = LocalStorage()
 async def upload_dataset(
     project_id: uuid.UUID,
     file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    authorize_project(db, current_user, project_id, WRITE_ROLES)
     return await create_dataset(project_id, file, db)
 
 
@@ -39,8 +47,10 @@ async def upload_dataset(
 async def upload_dataset_version(
     dataset_id: uuid.UUID,
     file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    authorize_dataset(db, current_user, dataset_id, WRITE_ROLES)
     return await create_dataset_version(dataset_id, file, db)
 
 
@@ -50,8 +60,10 @@ async def upload_dataset_version(
 )
 def list_datasets(
     project_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    authorize_project(db, current_user, project_id, READ_ROLES)
     return db.scalars(
         select(Dataset)
         .where(Dataset.project_id == project_id)
@@ -65,14 +77,10 @@ def list_datasets(
 )
 def get_dataset(
     dataset_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    dataset = db.get(Dataset, dataset_id)
-    if dataset is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Dataset not found",
-        )
+    dataset, _ = authorize_dataset(db, current_user, dataset_id, READ_ROLES)
     return dataset
 
 
@@ -82,14 +90,10 @@ def get_dataset(
 )
 def list_dataset_versions(
     dataset_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    dataset = db.get(Dataset, dataset_id)
-    if dataset is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Dataset not found",
-        )
+    authorize_dataset(db, current_user, dataset_id, READ_ROLES)
     return db.scalars(
         select(DatasetVersion)
         .where(DatasetVersion.dataset_id == dataset_id)
@@ -103,19 +107,12 @@ def list_dataset_versions(
 def download_dataset_version(
     dataset_id: uuid.UUID,
     version_number: int,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    version = db.scalar(
-        select(DatasetVersion).where(
-            DatasetVersion.dataset_id == dataset_id,
-            DatasetVersion.version_number == version_number,
-        )
+    version, _, _ = authorize_dataset_version(
+        db, current_user, dataset_id, version_number, READ_ROLES
     )
-    if version is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Dataset version not found",
-        )
 
     path = storage.get_path(version.storage_key)
     if not path.is_file():

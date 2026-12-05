@@ -5,8 +5,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.auth import READ_ROLES, WRITE_ROLES, get_current_user
 from app.core.database import get_db
-from app.models import Organization, Project
+from app.core.tenant import verify_org_membership
+from app.models import Project, User
 from app.schemas.project import ProjectCreate, ProjectRead
 
 router = APIRouter(
@@ -19,14 +21,10 @@ router = APIRouter(
 def create_project(
     organization_id: UUID,
     payload: ProjectCreate,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    organization = db.get(Organization, organization_id)
-    if organization is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Organization not found",
-        )
+    verify_org_membership(db, current_user, organization_id, WRITE_ROLES)
 
     project = Project(
         organization_id=organization_id,
@@ -49,14 +47,10 @@ def create_project(
 @router.get("/", response_model=list[ProjectRead])
 def list_projects(
     organization_id: UUID,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    organization = db.get(Organization, organization_id)
-    if organization is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Organization not found",
-        )
+    verify_org_membership(db, current_user, organization_id, READ_ROLES)
 
     return db.scalars(
         select(Project)

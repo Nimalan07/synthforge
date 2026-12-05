@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from app.core.database import SessionLocal
 from app.main import app
 from app.models import Organization, Project, User
+from tests.auth_helpers import authenticate_test_client
 
 client = TestClient(app)
 
@@ -23,33 +24,26 @@ def test_user_organization_project_workflow_and_constraints():
     org2_id = None
 
     try:
-        # 1. Create valid user -> 201
-        r_user = client.post(
-            "/api/v1/users/",
-            json={"email": email, "display_name": "Test Admin"},
+        # 1. Unauthenticated org creation -> 401
+        unauth_client = TestClient(app)
+        assert (
+            unauth_client.post(
+                "/api/v1/organizations/",
+                json={"name": f"Bad Org {suffix}"},
+            ).status_code
+            == 401
         )
-        assert r_user.status_code == 201
-        user_data = r_user.json()
-        user_id = uuid.UUID(user_data["id"])
-        assert user_data["email"] == email
 
-        # 2. Duplicate email -> 409
+        # 2. Register & authenticate valid user -> 201 + 200
+        user_id = authenticate_test_client(client, email, "Test Admin")
+
+        # 3. Duplicate email -> 409
         r_dup_user = client.post(
             "/api/v1/users/",
             json={"email": email, "display_name": "Duplicate"},
         )
         assert r_dup_user.status_code == 409
         assert r_dup_user.json()["detail"] == "Email already registered"
-
-        # 3. Invalid owner UUID -> 404
-        r_bad_org = client.post(
-            "/api/v1/organizations/",
-            json={
-                "name": f"Bad Org {suffix}",
-                "owner_user_id": str(uuid.uuid4()),
-            },
-        )
-        assert r_bad_org.status_code == 404
 
         # 4. Create organization with valid owner -> 201
         r_org = client.post(

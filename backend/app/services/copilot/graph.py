@@ -1,4 +1,5 @@
 import os
+import re
 import uuid
 from typing import Any, TypedDict
 
@@ -161,31 +162,50 @@ def route_intent(state: CopilotState) -> str:
     return "generate_answer"
 
 
+_SCRIPT_TAG_RE = re.compile(r"<\s*(script|iframe)[^>]*>.*?<\s*/\s*\1\s*>", re.IGNORECASE | re.DOTALL)
+
+
+def sanitize_copilot_output(text: str) -> str:
+    """Strip executable HTML/script tags from LLM output and reject empty responses."""
+    cleaned = _SCRIPT_TAG_RE.sub("[removed-unsafe-html]", text).strip()
+    if not cleaned:
+        raise ValueError("Copilot returned an empty response")
+    return cleaned
+
+
 def fidelity_agent_node(state: CopilotState) -> dict:
     ctx_data = state.get("experiment_context")
     ctx = ExperimentContext.model_validate(ctx_data) if ctx_data else None
-    answer = run_fidelity_agent(question=state["question"], context=ctx, llm_client=llm)
+    answer = sanitize_copilot_output(
+        run_fidelity_agent(question=state["question"], context=ctx, llm_client=llm)
+    )
     return {"answer": answer, "intent": "fidelity"}
 
 
 def privacy_agent_node(state: CopilotState) -> dict:
     ctx_data = state.get("experiment_context")
     ctx = ExperimentContext.model_validate(ctx_data) if ctx_data else None
-    answer = run_privacy_agent(question=state["question"], context=ctx, llm_client=llm)
+    answer = sanitize_copilot_output(
+        run_privacy_agent(question=state["question"], context=ctx, llm_client=llm)
+    )
     return {"answer": answer, "intent": "privacy"}
 
 
 def utility_agent_node(state: CopilotState) -> dict:
     ctx_data = state.get("experiment_context")
     ctx = ExperimentContext.model_validate(ctx_data) if ctx_data else None
-    answer = run_utility_agent(question=state["question"], context=ctx, llm_client=llm)
+    answer = sanitize_copilot_output(
+        run_utility_agent(question=state["question"], context=ctx, llm_client=llm)
+    )
     return {"answer": answer, "intent": "utility"}
 
 
 def recommendation_agent_node(state: CopilotState) -> dict:
     ctx_data = state.get("experiment_context")
     ctx = ExperimentContext.model_validate(ctx_data) if ctx_data else None
-    answer = run_recommendation_agent(question=state["question"], context=ctx, llm_client=llm)
+    answer = sanitize_copilot_output(
+        run_recommendation_agent(question=state["question"], context=ctx, llm_client=llm)
+    )
     return {"answer": answer, "intent": "recommendation"}
 
 
@@ -198,7 +218,7 @@ def generate_answer(state: CopilotState) -> dict:
             HumanMessage(content=state["question"]),
         ]
     )
-    return {"answer": str(response.content), "intent": "general"}
+    return {"answer": sanitize_copilot_output(str(response.content)), "intent": "general"}
 
 
 _builder = StateGraph(CopilotState)

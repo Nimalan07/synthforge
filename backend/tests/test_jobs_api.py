@@ -27,6 +27,7 @@ from app.services.dataset import manager as dataset_manager
 from app.storage.local import LocalStorage
 from app.workers.tasks.evaluation_tasks import run_evaluation_job
 from app.workers.tasks.synthesis_tasks import run_synthesis_job
+from tests.auth_helpers import authenticate_test_client
 
 
 @pytest.fixture()
@@ -46,15 +47,11 @@ def isolated_env(tmp_path, monkeypatch):
 @pytest.fixture()
 def org_and_dataset(isolated_env):
     suffix = uuid.uuid4().hex[:8]
-    r_user = isolated_env.post(
-        "/api/v1/users/",
-        json={
-            "email": f"jobs_{suffix}@synthforge.dev",
-            "display_name": "Jobs Tester",
-        },
+    user_id = authenticate_test_client(
+        isolated_env,
+        f"jobs_{suffix}@synthforge.dev",
+        "Jobs Tester",
     )
-    assert r_user.status_code == 201
-    user_id = uuid.UUID(r_user.json()["id"])
 
     r_org = isolated_env.post(
         "/api/v1/organizations/",

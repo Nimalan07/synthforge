@@ -24,7 +24,9 @@ celery_app.conf.update(
     enable_utc=True,
     task_track_started=True,
     task_acks_late=True,
+    task_reject_on_worker_lost=True,
     worker_prefetch_multiplier=1,
+    broker_transport_options={"visibility_timeout": 3600},
     task_routes={
         "app.workers.tasks.synthesis_tasks.*": {"queue": "synthesis"},
         "app.workers.tasks.evaluation_tasks.*": {"queue": "evaluation"},

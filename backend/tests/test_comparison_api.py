@@ -16,6 +16,7 @@ from app.services import (
 )
 from app.services.dataset import manager as dataset_manager
 from app.storage.local import LocalStorage
+from tests.auth_helpers import authenticate_test_client
 
 
 @pytest.fixture()
@@ -34,14 +35,11 @@ def isolated_env(tmp_path, monkeypatch):
 @pytest.fixture()
 def project_id(isolated_env):
     suffix = uuid.uuid4().hex[:8]
-    r_user = isolated_env.post(
-        "/api/v1/users/",
-        json={
-            "email": f"cmp_{suffix}@synthforge.dev",
-            "display_name": "Comparison Tester",
-        },
+    user_id = authenticate_test_client(
+        isolated_env,
+        f"cmp_{suffix}@synthforge.dev",
+        "Comparison Tester",
     )
-    user_id = uuid.UUID(r_user.json()["id"])
 
     r_org = isolated_env.post(
         "/api/v1/organizations/",

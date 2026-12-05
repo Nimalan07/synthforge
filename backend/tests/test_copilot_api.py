@@ -5,11 +5,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.database import SessionLocal
+from app.core.security import create_access_token
 from app.main import app
 from app.models import (
     Dataset,
     DatasetVersion,
     Organization,
+    OrganizationMember,
     Project,
     SynthesisRun,
     User,
@@ -36,6 +38,12 @@ def org_run_fixture():
         org2 = Organization(name=f"CapOrg2 {suffix}", created_by_user_id=u2.id)
         db.add_all([org1, org2])
         db.flush()
+        db.add_all(
+            [
+                OrganizationMember(organization_id=org1.id, user_id=u1.id, role="owner"),
+                OrganizationMember(organization_id=org2.id, user_id=u2.id, role="owner"),
+            ]
+        )
 
         p1 = Project(organization_id=org1.id, name=f"CapProj1 {suffix}")
         p2 = Project(organization_id=org2.id, name=f"CapProj2 {suffix}")
@@ -131,6 +139,7 @@ def org_run_fixture():
             "org2_id": str(org2.id),
             "u1_id": str(u1.id),
             "u2_id": str(u2.id),
+            "u1_token": create_access_token(u1.id, u1.email),
             "syn1_id": str(syn1.id),
             "syn2_id": str(syn2.id),
         }
@@ -168,10 +177,12 @@ def test_copilot_chat_provenance_and_auth_checks(api_client, org_run_fixture, mo
             return SimpleNamespace(content="TSTR F1 is 0.61 compared to TRTR F1 0.85.")
 
     monkeypatch.setattr(copilot_graph_module, "llm", FakeLLM())
+    headers = {"Authorization": f"Bearer {org_run_fixture['u1_token']}"}
 
     # 1. Valid grounded utility chat
     r_ok = api_client.post(
         "/api/v1/copilot/chat",
+        headers=headers,
         json={
             "question": "Why is my utility score low?",
             "organization_id": org_run_fixture["org1_id"],
@@ -185,19 +196,20 @@ def test_copilot_chat_provenance_and_auth_checks(api_client, org_run_fixture, mo
     assert body["sources"]["synthesis_run_id"] == org_run_fixture["syn1_id"]
     assert body["sources"]["dataset_version"] == 3
 
-    # 2. Missing organization_id when requesting synthesis_run_id
-    r_no_org = api_client.post(
+    # 2. Unauthenticated chat rejected
+    r_unauth = api_client.post(
         "/api/v1/copilot/chat",
         json={
             "question": "Explain this run",
             "synthesis_run_id": org_run_fixture["syn1_id"],
         },
     )
-    assert r_no_org.status_code == 400
+    assert r_unauth.status_code == 401
 
     # 3. Cross-organization isolation
     r_cross = api_client.post(
         "/api/v1/copilot/chat",
+        headers=headers,
         json={
             "question": "Explain org2 run",
             "organization_id": org_run_fixture["org1_id"],
@@ -209,12 +221,17 @@ def test_copilot_chat_provenance_and_auth_checks(api_client, org_run_fixture, mo
     # 4. Question size limit (>2000 chars)
     r_long = api_client.post(
         "/api/v1/copilot/chat",
+        headers=headers,
         json={"question": "x" * 2001},
     )
     assert r_long.status_code == 422
 
 
-def test_copilot_error_handling_unavailable_timeout_malformed(api_client, monkeypatch):
+def test_copilot_error_handling_unavailable_timeout_malformed(
+    api_client, org_run_fixture, monkeypatch
+):
+    headers = {"Authorization": f"Bearer {org_run_fixture['u1_token']}"}
+
     class UnavailableLLM:
         def invoke(self, messages):
             raise ConnectionError("Ollama connection refused")
@@ -222,6 +239,7 @@ def test_copilot_error_handling_unavailable_timeout_malformed(api_client, monkey
     monkeypatch.setattr(copilot_graph_module, "llm", UnavailableLLM())
     r_unavail = api_client.post(
         "/api/v1/copilot/chat",
+        headers=headers,
         json={"question": "What is TSTR?"},
     )
     assert r_unavail.status_code == 503
@@ -233,6 +251,7 @@ def test_copilot_error_handling_unavailable_timeout_malformed(api_client, monkey
     monkeypatch.setattr(copilot_graph_module, "llm", TimeoutLLM())
     r_timeout = api_client.post(
         "/api/v1/copilot/chat",
+        headers=headers,
         json={"question": "What is TSTR?"},
     )
     assert r_timeout.status_code == 504
@@ -244,6 +263,7 @@ def test_copilot_error_handling_unavailable_timeout_malformed(api_client, monkey
     monkeypatch.setattr(copilot_graph_module, "llm", EmptyLLM())
     r_bad = api_client.post(
         "/api/v1/copilot/chat",
+        headers=headers,
         json={"question": "What should I do next?"},
     )
     assert r_bad.status_code == 502

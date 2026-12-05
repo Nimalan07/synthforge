@@ -14,7 +14,7 @@ def test_prometheus_metrics_endpoint_and_bounded_labels():
 
     random_job_id = str(uuid.uuid4())
     r_job = client.get(f"/api/v1/jobs/{random_job_id}")
-    assert r_job.status_code == 404
+    assert r_job.status_code == 401
 
     r_metrics = client.get("/metrics")
     assert r_metrics.status_code == 200

@@ -6,14 +6,23 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from synthforge_engine.synthesis import SynthesisRequest, build_generator
 
+from app.core.auth import READ_ROLES, WRITE_ROLES, get_current_user
 from app.core.database import get_db
 from app.core.metrics import JOB_FAILURES_TOTAL, JOBS_TOTAL
+from app.core.tenant import (
+    authorize_background_job,
+    authorize_dataset,
+    authorize_synthesis_run,
+    get_user_organization_ids,
+    verify_org_membership,
+)
 from app.models import (
     BackgroundJob,
     Dataset,
     DatasetVersion,
     Project,
     SynthesisRun,
+    User,
 )
 from app.schemas.job import (
     EvaluationJobCreate,
@@ -81,11 +90,19 @@ def _serialize_job(job: BackgroundJob) -> JobStatusResponse:
 )
 def submit_synthesis_job(
     payload: SynthesisJobCreate,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _, resolved_org_id = _verify_dataset_ownership(
-        db, payload.dataset_id, payload.organization_id
-    )
+    _, project = authorize_dataset(db, current_user, payload.dataset_id, WRITE_ROLES)
+    if (
+        payload.organization_id is not None
+        and project.organization_id != payload.organization_id
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Dataset does not belong to the specified organization",
+        )
+    resolved_org_id = project.organization_id
 
     version = db.scalar(
         select(DatasetVersion).where(
@@ -166,11 +183,12 @@ def submit_synthesis_job(
 )
 def submit_evaluation_job(
     payload: EvaluationJobCreate,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    syn_run = db.get(SynthesisRun, payload.synthesis_run_id)
-    if syn_run is None:
-        raise HTTPException(status_code=404, detail="Synthesis run not found")
+    syn_run = authorize_synthesis_run(
+        db, current_user, payload.synthesis_run_id, WRITE_ROLES
+    )
     if syn_run.status != "succeeded" or not syn_run.artifact_key:
         raise HTTPException(
             status_code=422,
@@ -181,9 +199,16 @@ def submit_evaluation_job(
     if version is None:
         raise HTTPException(status_code=404, detail="Source dataset version not found")
 
-    _, resolved_org_id = _verify_dataset_ownership(
-        db, version.dataset_id, payload.organization_id
-    )
+    _, project = authorize_dataset(db, current_user, version.dataset_id, WRITE_ROLES)
+    if (
+        payload.organization_id is not None
+        and project.organization_id != payload.organization_id
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Dataset does not belong to the specified organization",
+        )
+    resolved_org_id = project.organization_id
 
     if (
         not storage.get_path(version.storage_key).is_file()
@@ -257,16 +282,23 @@ def list_jobs(
     dataset_id: uuid.UUID | None = Query(default=None),
     organization_id: uuid.UUID | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    stmt = select(BackgroundJob)
+    org_ids = get_user_organization_ids(db, current_user.id)
+    if not org_ids:
+        return []
+
+    stmt = select(BackgroundJob).where(BackgroundJob.organization_id.in_(org_ids))
     if job_type is not None:
         stmt = stmt.where(BackgroundJob.job_type == job_type)
     if status is not None:
         stmt = stmt.where(BackgroundJob.status == status)
     if dataset_id is not None:
+        authorize_dataset(db, current_user, dataset_id, READ_ROLES)
         stmt = stmt.where(BackgroundJob.dataset_id == dataset_id)
     if organization_id is not None:
+        verify_org_membership(db, current_user, organization_id, READ_ROLES)
         stmt = stmt.where(BackgroundJob.organization_id == organization_id)
 
     jobs = db.scalars(
@@ -279,11 +311,10 @@ def list_jobs(
 def get_job_status(
     job_id: uuid.UUID,
     organization_id: uuid.UUID | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    job = db.get(BackgroundJob, job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Background job not found")
+    job = authorize_background_job(db, current_user, job_id, READ_ROLES)
     if organization_id is not None and job.organization_id != organization_id:
         raise HTTPException(
             status_code=403,

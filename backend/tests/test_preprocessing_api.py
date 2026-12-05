@@ -13,6 +13,7 @@ from app.models import Organization, User
 from app.services import preprocessing_service
 from app.services.dataset import manager as dataset_manager
 from app.storage.local import LocalStorage
+from tests.auth_helpers import authenticate_test_client
 
 
 @pytest.fixture()
@@ -28,15 +29,11 @@ def isolated_env(tmp_path, monkeypatch):
 @pytest.fixture()
 def project_id(isolated_env):
     suffix = uuid.uuid4().hex[:8]
-    r_user = isolated_env.post(
-        "/api/v1/users/",
-        json={
-            "email": f"prep_{suffix}@synthforge.dev",
-            "display_name": "Prep Tester",
-        },
+    user_id = authenticate_test_client(
+        isolated_env,
+        f"prep_{suffix}@synthforge.dev",
+        "Prep Tester",
     )
-    assert r_user.status_code == 201
-    user_id = uuid.UUID(r_user.json()["id"])
 
     r_org = isolated_env.post(
         "/api/v1/organizations/",
@@ -154,7 +151,7 @@ def test_preprocess_parquet_to_csv(isolated_env, project_id):
     assert "cat_a" in out_df.columns and "cat_b" in out_df.columns
 
 
-def test_preprocess_missing_version_returns_404(isolated_env):
+def test_preprocess_missing_version_returns_404(isolated_env, project_id):
     res = isolated_env.post(
         f"/api/v1/datasets/{uuid.uuid4()}/versions/1/preprocess",
         json={},

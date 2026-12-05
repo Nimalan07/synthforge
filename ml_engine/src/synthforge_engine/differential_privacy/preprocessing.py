@@ -75,6 +75,10 @@ class DPTabularPreprocessor:
             else:
                 if col_name in self.numerical_bounds:
                     low, high = self.numerical_bounds[col_name]
+                    if low >= high:
+                        raise ValueError(
+                            f"Invalid numerical_bounds for '{col_name}': lower bound ({low}) must be strictly less than upper bound ({high})"
+                        )
                 else:
                     low, high = DEFAULT_PUBLIC_BOUNDS
                     self.used_default_bounds.append(col_name)

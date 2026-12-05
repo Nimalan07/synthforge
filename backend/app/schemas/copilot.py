@@ -1,11 +1,18 @@
 import uuid
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class CopilotChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("question")
+    @classmethod
+    def reject_null_bytes(cls, v: str) -> str:
+        if "\x00" in v:
+            raise ValueError("Null bytes are not allowed in question")
+        return v
     organization_id: uuid.UUID | None = None
     synthesis_run_id: uuid.UUID | None = None
     dp_run_id: uuid.UUID | None = None

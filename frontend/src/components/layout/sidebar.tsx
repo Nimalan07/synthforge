@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useAuth } from "@/components/auth/auth-provider";
 import {
   Activity,
   Bot,
@@ -37,6 +38,7 @@ interface SidebarProps {
 
 export function Sidebar({ open, onClose }: SidebarProps) {
   const pathname = usePathname();
+  const { user, currentRole, canWrite } = useAuth();
 
   return (
     <>
@@ -98,8 +100,13 @@ export function Sidebar({ open, onClose }: SidebarProps) {
         </nav>
 
         <div className="border-t border-slate-800 p-4 text-xs text-slate-500">
-          <div className="font-medium text-slate-400">Local Prototype</div>
-          <div>Deterministic ML Engine v0.1</div>
+          <div className="font-medium text-slate-300">
+            {user ? user.display_name : "Unauthenticated"}
+          </div>
+          <div>
+            {currentRole ? `Role: ${currentRole}` : "No organization"}
+            {!canWrite && currentRole ? " (Read-only)" : ""}
+          </div>
         </div>
       </aside>
     </>

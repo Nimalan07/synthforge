@@ -30,6 +30,10 @@ class DPVAESynthesizer:
     def fit(self, df: pd.DataFrame) -> "DPVAESynthesizer":
         if df.empty or len(df) < 4:
             raise ValueError("DPVAESynthesizer requires at least 4 training rows")
+        if self.config.delta >= 1.0 / float(len(df)):
+            raise ValueError(
+                f"delta ({self.config.delta}) must be strictly less than 1/N ({1.0 / len(df):.6g}) for meaningful record-level DP"
+            )
 
         self.train_row_count = int(len(df))
         self.preprocessor = DPTabularPreprocessor(
@@ -70,6 +74,7 @@ class DPVAESynthesizer:
         assumptions = [
             "Record-level (add/remove one record) differential privacy via Opacus DP-SGD.",
             "Numerical bounds and categorical vocabularies are treated as public/data-independent metadata.",
+            "Column schema inference (detect_schema) inspects input column types; for strict end-to-end DP, pre-specify bounds and vocabularies for all non-identifier columns.",
         ]
         if not self.config.secure_mode:
             assumptions.append(
