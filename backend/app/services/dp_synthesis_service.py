@@ -10,6 +10,10 @@ from synthforge_engine.differential_privacy import DPConfig, run_dp_synthesis_fi
 
 from app.models import DPSynthesisRun, DatasetVersion
 from app.schemas.dp_synthesis import DPSynthesisRequestPayload
+from app.services.mlflow_tracking import (
+    DPTrackingPayload,
+    log_dp_synthesis_run,
+)
 from app.storage.local import LocalStorage
 
 storage = LocalStorage()
@@ -88,6 +92,32 @@ def run_dp_synthesis_for_version(
         storage.save(temp_path, artifact_key)
 
         acct = meta["accountant"]
+        completed_at = datetime.now(timezone.utc)
+        duration = (completed_at - run.started_at).total_seconds() if run.started_at else 0.0
+        mlflow_run_id = log_dp_synthesis_run(
+            DPTrackingPayload(
+                dp_run_id=str(run.id),
+                dataset_id=str(dataset_id),
+                dataset_version=version_number,
+                requested_rows=payload.num_rows,
+                generated_rows=meta["rows_generated"],
+                duration_seconds=duration,
+                status="succeeded",
+                dp_status=meta["dp_status"],
+                requested_epsilon=cfg.target_epsilon,
+                achieved_epsilon=acct["epsilon"],
+                delta=cfg.delta,
+                noise_multiplier=acct["noise_multiplier"],
+                max_grad_norm=cfg.max_grad_norm,
+                sample_rate=acct["sample_rate"],
+                training_steps=acct["training_steps"],
+                accountant_type=acct["accountant_type"],
+                secure_rng=acct["secure_rng"],
+            )
+        )
+        if mlflow_run_id:
+            acct["mlflow_run_id"] = mlflow_run_id
+
         run.status = "succeeded"
         run.dp_status = meta["dp_status"]
         run.achieved_epsilon = acct["epsilon"]
@@ -98,7 +128,7 @@ def run_dp_synthesis_for_version(
         run.artifact_format = meta["artifact_format"]
         run.accountant_metadata = acct
         run.assumptions = meta["assumptions"]
-        run.completed_at = datetime.now(timezone.utc)
+        run.completed_at = completed_at
 
         db.commit()
         db.refresh(run)
@@ -108,9 +138,37 @@ def run_dp_synthesis_for_version(
         storage.delete(artifact_key)
         failed = db.get(DPSynthesisRun, run.id)
         if failed is not None:
+            completed_at = datetime.now(timezone.utc)
+            duration = (
+                (completed_at - failed.started_at).total_seconds()
+                if failed.started_at
+                else 0.0
+            )
+            log_dp_synthesis_run(
+                DPTrackingPayload(
+                    dp_run_id=str(failed.id),
+                    dataset_id=str(dataset_id),
+                    dataset_version=version_number,
+                    requested_rows=payload.num_rows,
+                    generated_rows=None,
+                    duration_seconds=duration,
+                    status="failed",
+                    dp_status="failed",
+                    requested_epsilon=cfg.target_epsilon,
+                    achieved_epsilon=None,
+                    delta=cfg.delta,
+                    noise_multiplier=None,
+                    max_grad_norm=cfg.max_grad_norm,
+                    sample_rate=None,
+                    training_steps=None,
+                    accountant_type=None,
+                    secure_rng=cfg.secure_mode,
+                    error_message=str(exc),
+                )
+            )
             failed.status = "failed"
             failed.error_message = str(exc)
-            failed.completed_at = datetime.now(timezone.utc)
+            failed.completed_at = completed_at
             db.commit()
         raise HTTPException(
             status_code=422,

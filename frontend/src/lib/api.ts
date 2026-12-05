@@ -1,10 +1,14 @@
 import type {
   AlgorithmInfo,
+  BackgroundJob,
   ComparisonResponse,
   DPSynthesisRun,
   Dataset,
   DatasetVersion,
   EvaluationRun,
+  JobSubmitResponse,
+  MLOpsStatus,
+  MLflowExperimentsResponse,
   Organization,
   PreprocessingRun,
   PrivacyEvaluationRun,
@@ -253,4 +257,50 @@ export const api = {
     ),
   listDPRuns: () => request<DPSynthesisRun[]>("/dp-runs"),
   getDPDownloadUrl: (runId: string) => `${API_BASE_URL}/dp-runs/${runId}/download`,
+
+  // Background Jobs
+  submitSynthesisJob: (payload: {
+    dataset_id: string;
+    version_number: number;
+    organization_id?: string;
+    algorithm: string;
+    num_rows: number;
+    random_seed?: number | null;
+    parameters?: Record<string, unknown>;
+    output_format?: "parquet" | "csv";
+  }) =>
+    request<JobSubmitResponse>("/jobs/synthesis", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  submitEvaluationJob: (payload: {
+    synthesis_run_id: string;
+    evaluation_type: "fidelity" | "utility" | "privacy";
+    organization_id?: string;
+    configuration?: Record<string, unknown>;
+  }) =>
+    request<JobSubmitResponse>("/jobs/evaluation", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listJobs: (params?: {
+    job_type?: string;
+    status?: string;
+    dataset_id?: string;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.job_type) qs.set("job_type", params.job_type);
+    if (params?.status) qs.set("status", params.status);
+    if (params?.dataset_id) qs.set("dataset_id", params.dataset_id);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<BackgroundJob[]>(`/jobs${suffix}`);
+  },
+  getJobStatus: (jobId: string) => request<BackgroundJob>(`/jobs/${jobId}`),
+
+  // MLOps Monitoring & Experiments
+  getMLOpsStatus: () => request<MLOpsStatus>("/mlops/status"),
+  listMLflowExperiments: (limit = 50) =>
+    request<MLflowExperimentsResponse>(`/mlops/experiments?limit=${limit}`),
 };

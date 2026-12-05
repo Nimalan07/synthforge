@@ -15,6 +15,10 @@ from synthforge_engine.synthesis import (
 
 from app.models import DatasetVersion, SynthesisRun
 from app.schemas.synthesis import SynthesisRequestPayload
+from app.services.mlflow_tracking import (
+    SynthesisTrackingPayload,
+    log_synthesis_run,
+)
 from app.storage.local import LocalStorage
 
 storage = LocalStorage()
@@ -93,13 +97,31 @@ def run_synthesis_for_version(
         )
         storage.save(temp_path, artifact_key)
 
+        completed_at = datetime.now(timezone.utc)
+        duration = (completed_at - run.started_at).total_seconds() if run.started_at else 0.0
+        mlflow_run_id = log_synthesis_run(
+            SynthesisTrackingPayload(
+                synthesis_run_id=str(run.id),
+                dataset_id=str(dataset_id),
+                dataset_version=version_number,
+                algorithm=engine_request.algorithm,
+                requested_rows=engine_request.num_rows,
+                generated_rows=metadata["rows_generated"],
+                duration_seconds=duration,
+                status="succeeded",
+                configuration=run.configuration,
+            )
+        )
+        if mlflow_run_id:
+            metadata["mlflow_run_id"] = mlflow_run_id
+
         run.status = "succeeded"
         run.generated_rows = metadata["rows_generated"]
         run.artifact_key = artifact_key
         run.artifact_format = metadata["artifact_format"]
         run.privacy_notice = metadata.get("privacy_notice")
         run.run_metadata = metadata
-        run.completed_at = datetime.now(timezone.utc)
+        run.completed_at = completed_at
 
         db.commit()
         db.refresh(run)
@@ -109,9 +131,29 @@ def run_synthesis_for_version(
         storage.delete(artifact_key)
         failed_run = db.get(SynthesisRun, run.id)
         if failed_run is not None:
+            completed_at = datetime.now(timezone.utc)
+            duration = (
+                (completed_at - failed_run.started_at).total_seconds()
+                if failed_run.started_at
+                else 0.0
+            )
+            log_synthesis_run(
+                SynthesisTrackingPayload(
+                    synthesis_run_id=str(failed_run.id),
+                    dataset_id=str(dataset_id),
+                    dataset_version=version_number,
+                    algorithm=engine_request.algorithm,
+                    requested_rows=engine_request.num_rows,
+                    generated_rows=None,
+                    duration_seconds=duration,
+                    status="failed",
+                    configuration=failed_run.configuration,
+                    error_message=str(exc),
+                )
+            )
             failed_run.status = "failed"
             failed_run.error_message = str(exc)
-            failed_run.completed_at = datetime.now(timezone.utc)
+            failed_run.completed_at = completed_at
             db.commit()
         raise HTTPException(
             status_code=422,

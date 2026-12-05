@@ -9,6 +9,7 @@ from synthforge_engine.privacy import PrivacyConfig, evaluate_privacy_files
 
 from app.models import DatasetVersion, PrivacyEvaluationRun, SynthesisRun
 from app.schemas.privacy import PrivacyEvaluationRequest
+from app.services.mlflow_tracking import log_evaluation_metrics
 from app.storage.local import LocalStorage
 
 storage = LocalStorage()
@@ -98,6 +99,18 @@ def run_privacy_evaluation(
 
         db.commit()
         db.refresh(eval_run)
+
+        mlflow_run_id = (syn_run.run_metadata or {}).get("mlflow_run_id")
+        mia = report.get("membership_inference", {})
+        nn = report.get("nearest_neighbor", {})
+        log_evaluation_metrics(
+            mlflow_run_id,
+            {
+                "mia_roc_auc": mia.get("roc_auc"),
+                "nn_close_match_rate": nn.get("close_match_rate"),
+                "nn_exact_match_rate": nn.get("exact_match_rate"),
+            },
+        )
         return _serialize_privacy(eval_run)
     except Exception as exc:
         db.rollback()

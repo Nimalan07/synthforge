@@ -9,6 +9,7 @@ from synthforge_engine.utility import UtilityConfig, evaluate_utility_files
 
 from app.models import DatasetVersion, SynthesisRun, UtilityEvaluationRun
 from app.schemas.utility import UtilityEvaluationRequest
+from app.services.mlflow_tracking import log_evaluation_metrics
 from app.storage.local import LocalStorage
 
 storage = LocalStorage()
@@ -103,6 +104,19 @@ def run_utility_evaluation(
 
         db.commit()
         db.refresh(eval_run)
+
+        mlflow_run_id = (syn_run.run_metadata or {}).get("mlflow_run_id")
+        tstr = report.get("tstr", {})
+        log_evaluation_metrics(
+            mlflow_run_id,
+            {
+                "utility_score": report.get("utility_score"),
+                "tstr_to_trtr_ratio": report.get("tstr_to_trtr_ratio"),
+                "tstr_accuracy": tstr.get("accuracy"),
+                "tstr_f1": tstr.get("f1"),
+                "tstr_r2": tstr.get("r2"),
+            },
+        )
         return _serialize_utility(eval_run)
     except Exception as exc:
         db.rollback()

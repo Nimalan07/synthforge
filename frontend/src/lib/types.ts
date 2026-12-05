@@ -429,3 +429,82 @@ export interface DPSynthesisRun {
   completed_at: string | null;
   created_at: string;
 }
+
+
+export interface BackgroundJob {
+  job_id: string;
+  celery_task_id: string | null;
+  job_type: "synthesis" | "evaluation" | string;
+  evaluation_type: "fidelity" | "utility" | "privacy" | null;
+  status: "queued" | "running" | "completed" | "failed" | string;
+  progress: number | null;
+  result: Record<string, unknown> | null;
+  error_message: string | null;
+  organization_id: string | null;
+  dataset_id: string;
+  dataset_version_id: string;
+  synthesis_run_id: string | null;
+  evaluation_run_id: string | null;
+  utility_evaluation_run_id: string | null;
+  privacy_evaluation_run_id: string | null;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export interface JobSubmitResponse {
+  job_id: string;
+  celery_task_id: string | null;
+  job_type: string;
+  evaluation_type: string | null;
+  status: string;
+}
+
+export interface MLOpsStatus {
+  api: string;
+  database: string;
+  redis: string;
+  celery_workers: number;
+  prometheus: string;
+  grafana: string;
+  mlflow: string;
+  links: {
+    grafana_dashboard: string;
+    prometheus: string;
+    mlflow: string;
+  };
+}
+
+export interface MLflowExperimentRun {
+  run_id: string;
+  run_name: string;
+  algorithm: string;
+  status: string;
+  is_differentially_private: boolean;
+  dp_status: string | null;
+  parameters: Record<string, string>;
+  fidelity_metrics: Record<string, number | null>;
+  utility_metrics: Record<string, number | null>;
+  privacy_metrics: Record<string, number | null>;
+  dp_accountant: {
+    dp_status: string | null;
+    requested_epsilon: string | null;
+    achieved_epsilon: number | null;
+    delta: string | null;
+    max_grad_norm: string | null;
+    noise_multiplier: number | null;
+    sample_rate: number | null;
+    training_steps: number | null;
+    accountant_type: string | null;
+    secure_rng: string | null;
+  } | null;
+  duration_seconds: number | null;
+  start_time: number | null;
+  end_time: number | null;
+}
+
+export interface MLflowExperimentsResponse {
+  available: boolean;
+  experiment_name: string;
+  runs: MLflowExperimentRun[];
+}

@@ -4,10 +4,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity,
+  Bot,
+  Cpu,
   Database,
+  FlaskConical,
   GitCompare,
   LayoutDashboard,
   Lock,
+  MonitorCheck,
   Settings,
   Sparkles,
   X,
@@ -16,10 +20,14 @@ import {
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/datasets", label: "Datasets", icon: Database },
-  { href: "/synthesis", label: "Synthesis", icon: Sparkles },
+  { href: "/synthesis", label: "Synthetic Data Studio", icon: Sparkles },
   { href: "/dp", label: "DP Studio", icon: Lock },
   { href: "/comparison", label: "Trade-off Lab", icon: GitCompare },
-  { href: "/settings", label: "Workspace & Settings", icon: Settings },
+  { href: "/copilot", label: "AI Copilot", icon: Bot },
+  { href: "/jobs", label: "Background Jobs", icon: Cpu },
+  { href: "/experiments", label: "Experiments", icon: FlaskConical },
+  { href: "/monitoring", label: "Monitoring", icon: MonitorCheck },
+  { href: "/settings", label: "Settings", icon: Settings },
 ];
 
 interface SidebarProps {

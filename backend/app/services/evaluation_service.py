@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from synthforge_engine.evaluation import evaluate_files
 
 from app.models import DatasetVersion, EvaluationRun, SynthesisRun
+from app.services.mlflow_tracking import log_evaluation_metrics
 from app.storage.local import LocalStorage
 
 storage = LocalStorage()
@@ -87,6 +88,19 @@ def run_evaluation_for_synthesis(
 
         db.commit()
         db.refresh(eval_run)
+
+        mlflow_run_id = (syn_run.run_metadata or {}).get("mlflow_run_id")
+        m = report.get("metrics", {})
+        log_evaluation_metrics(
+            mlflow_run_id,
+            {
+                "fidelity_score": report.get("overall_score"),
+                "numerical_similarity": m.get("numerical_similarity"),
+                "categorical_similarity": m.get("categorical_similarity"),
+                "correlation_similarity": m.get("correlation_similarity"),
+                "missingness_similarity": m.get("missingness_similarity"),
+            },
+        )
         return _serialize_evaluation(eval_run)
     except Exception as exc:
         db.rollback()

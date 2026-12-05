@@ -1,3 +1,4 @@
+from app.models.background_job import BackgroundJob
 from app.models.dataset import Dataset
 from app.models.dataset_version import DatasetVersion
 from app.models.dp_synthesis_run import DPSynthesisRun
@@ -13,6 +14,7 @@ from app.models.user import User
 from app.models.utility_evaluation_run import UtilityEvaluationRun
 
 __all__ = [
+    "BackgroundJob",
     "User",
     "Organization",
     "OrganizationMember",

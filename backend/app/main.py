@@ -3,10 +3,13 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import (
     comparison,
+    copilot,
     datasets,
     dp_synthesis,
     evaluation,
     health,
+    jobs,
+    mlops,
     organizations,
     preprocessing,
     privacy,
@@ -17,6 +20,7 @@ from app.api.v1 import (
     utility,
 )
 from app.core.config import settings
+from app.core.metrics import PrometheusHTTPMiddleware, metrics_response
 
 app = FastAPI(
     title="SYNTHFORGE API",
@@ -27,6 +31,7 @@ app = FastAPI(
     ),
 )
 
+app.add_middleware(PrometheusHTTPMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -56,6 +61,11 @@ def health_check():
     }
 
 
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics():
+    return metrics_response()
+
+
 app.include_router(health.router, prefix="/api/v1")
 app.include_router(users.router, prefix="/api/v1")
 app.include_router(organizations.router, prefix="/api/v1")
@@ -69,3 +79,6 @@ app.include_router(utility.router, prefix="/api/v1")
 app.include_router(privacy.router, prefix="/api/v1")
 app.include_router(comparison.router, prefix="/api/v1")
 app.include_router(dp_synthesis.router, prefix="/api/v1")
+app.include_router(jobs.router, prefix="/api/v1")
+app.include_router(mlops.router, prefix="/api/v1")
+app.include_router(copilot.router, prefix="/api/v1")

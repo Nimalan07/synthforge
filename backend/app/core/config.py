@@ -16,6 +16,10 @@ class Settings(BaseSettings):
     STORAGE_BACKEND: str = "local"
     STORAGE_PATH: str = "storage"
     MAX_UPLOAD_SIZE_MB: int = 100
+    MLFLOW_TRACKING_URI: str = "http://localhost:5000"
+    MLFLOW_EXPERIMENT_NAME: str = "synthforge"
+    CELERY_BROKER_URL: str = "redis://localhost:6379/0"
+    CELERY_RESULT_BACKEND: str = "redis://localhost:6379/1"
 
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",
