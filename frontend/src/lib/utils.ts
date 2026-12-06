@@ -21,13 +21,13 @@ export function statusBadgeClass(status: string): string {
     case "succeeded":
     case "available":
     case "active":
-      return "bg-emerald-500/15 text-emerald-400 border-emerald-500/30";
+      return "border-emerald-200 bg-emerald-50 text-emerald-700";
     case "running":
     case "pending":
-      return "bg-amber-500/15 text-amber-400 border-amber-500/30";
+      return "border-amber-200 bg-amber-50 text-amber-700";
     case "failed":
-      return "bg-rose-500/15 text-rose-400 border-rose-500/30";
+      return "border-rose-200 bg-rose-50 text-rose-700";
     default:
-      return "bg-slate-500/15 text-slate-300 border-slate-500/30";
+      return "border-slate-200 bg-slate-100 text-slate-600";
   }
 }

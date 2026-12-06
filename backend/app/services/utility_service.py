@@ -5,7 +5,12 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from synthforge_engine.utility import UtilityConfig, evaluate_utility_files
+from synthforge_engine.utility import (
+    RepeatedUtilityConfig,
+    UtilityConfig,
+    evaluate_utility_files,
+    evaluate_utility_repeated_files,
+)
 
 from app.models import DatasetVersion, SynthesisRun, UtilityEvaluationRun
 from app.schemas.utility import UtilityEvaluationRequest
@@ -64,14 +69,26 @@ def run_utility_evaluation(
             detail="Dataset artifact file not found on storage",
         )
 
+    is_repeated = payload.n_splits > 1 or payload.seeds is not None
     try:
-        cfg = UtilityConfig(
-            target_column=payload.target_column,
-            task_type=payload.task_type,
-            test_size=payload.test_size,
-            random_seed=payload.random_seed,
-            model_family=payload.model_family,
-        )
+        if is_repeated:
+            cfg = RepeatedUtilityConfig(
+                target_column=payload.target_column,
+                task_type=payload.task_type,
+                test_size=payload.test_size,
+                random_seed=payload.random_seed,
+                model_family=payload.model_family,
+                n_splits=payload.n_splits,
+                seeds=payload.seeds,
+            )
+        else:
+            cfg = UtilityConfig(
+                target_column=payload.target_column,
+                task_type=payload.task_type,
+                test_size=payload.test_size,
+                random_seed=payload.random_seed,
+                model_family=payload.model_family,
+            )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -88,13 +105,24 @@ def run_utility_evaluation(
     db.refresh(eval_run)
 
     try:
-        report = evaluate_utility_files(
-            real_path=real_path,
-            synthetic_path=syn_path,
-            config=cfg,
-            real_format=version.file_format,
-            synthetic_format=syn_run.artifact_format,
-        )
+        if is_repeated:
+            assert isinstance(cfg, RepeatedUtilityConfig)
+            report = evaluate_utility_repeated_files(
+                real_path=real_path,
+                synthetic_path=syn_path,
+                config=cfg,
+                real_format=version.file_format,
+                synthetic_format=syn_run.artifact_format,
+            )
+        else:
+            assert isinstance(cfg, UtilityConfig)
+            report = evaluate_utility_files(
+                real_path=real_path,
+                synthetic_path=syn_path,
+                config=cfg,
+                real_format=version.file_format,
+                synthetic_format=syn_run.artifact_format,
+            )
         eval_run.status = "succeeded"
         eval_run.task_type = report["task_type"]
         eval_run.utility_score = report["utility_score"]
@@ -107,16 +135,21 @@ def run_utility_evaluation(
 
         mlflow_run_id = (syn_run.run_metadata or {}).get("mlflow_run_id")
         tstr = report.get("tstr", {})
-        log_evaluation_metrics(
-            mlflow_run_id,
-            {
-                "utility_score": report.get("utility_score"),
-                "tstr_to_trtr_ratio": report.get("tstr_to_trtr_ratio"),
-                "tstr_accuracy": tstr.get("accuracy"),
-                "tstr_f1": tstr.get("f1"),
-                "tstr_r2": tstr.get("r2"),
-            },
-        )
+        mlflow_metrics: dict[str, Any] = {
+            "utility_score": report.get("utility_score"),
+            "tstr_to_trtr_ratio": report.get("tstr_to_trtr_ratio"),
+            "tstr_accuracy": tstr.get("accuracy"),
+            "tstr_f1": tstr.get("f1"),
+            "tstr_r2": tstr.get("r2"),
+        }
+        repeated_info = report.get("repeated_evaluation")
+        if repeated_info:
+            mlflow_metrics["n_splits_succeeded"] = repeated_info.get("n_splits_succeeded")
+            score_std = (repeated_info.get("utility_score_stats") or {}).get("std")
+            if score_std is not None:
+                mlflow_metrics["utility_score_std"] = score_std
+
+        log_evaluation_metrics(mlflow_run_id, mlflow_metrics)
         return _serialize_utility(eval_run)
     except Exception as exc:
         db.rollback()

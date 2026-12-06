@@ -2,7 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { LogOut, Menu } from "lucide-react";
+import {
+  LogOut,
+  Menu,
+  ChevronDown,
+  Building2,
+} from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { api } from "@/lib/api";
 
@@ -12,7 +17,11 @@ interface HeaderProps {
   onMenuClick: () => void;
 }
 
-export function Header({ title, subtitle, onMenuClick }: HeaderProps) {
+export function Header({
+  title,
+  subtitle,
+  onMenuClick,
+}: HeaderProps) {
   const router = useRouter();
   const {
     user,
@@ -23,20 +32,25 @@ export function Header({ title, subtitle, onMenuClick }: HeaderProps) {
     logout,
   } = useAuth();
 
-  const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">(
-    "checking"
-  );
+  const [apiStatus, setApiStatus] = useState<
+    "checking" | "online" | "offline"
+  >("checking");
 
   useEffect(() => {
     let active = true;
     api
       .getDatabaseHealth()
       .then(() => {
-        if (active) setApiStatus("online");
+        if (active) {
+          setApiStatus("online");
+        }
       })
       .catch(() => {
-        if (active) setApiStatus("offline");
+        if (active) {
+          setApiStatus("offline");
+        }
       });
+
     return () => {
       active = false;
     };
@@ -47,77 +61,137 @@ export function Header({ title, subtitle, onMenuClick }: HeaderProps) {
     router.push("/login");
   }
 
+  const initials =
+    user?.display_name
+      ?.trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part.charAt(0))
+      .join("")
+      .toUpperCase() || "U";
+
+  const statusConfig = {
+    checking: {
+      label: "Checking API",
+      dot: "bg-amber-500",
+      badge: "bg-amber-50 text-amber-700 border-amber-100",
+    },
+    online: {
+      label: "API Connected",
+      dot: "bg-emerald-500",
+      badge: "bg-emerald-50 text-emerald-700 border-emerald-100",
+    },
+    offline: {
+      label: "API Offline",
+      dot: "bg-rose-500",
+      badge: "bg-rose-50 text-rose-700 border-rose-100",
+    },
+  };
+
+  const status = statusConfig[apiStatus];
+
   return (
-    <header className="flex h-16 items-center justify-between gap-4 border-b border-slate-800 bg-slate-950/80 px-4 backdrop-blur sm:px-6">
-      <div className="flex items-center gap-3">
+    <header className="sticky top-0 z-20 flex min-h-[68px] items-center justify-between gap-3 border-b border-slate-200 bg-white/90 px-4 backdrop-blur-xl sm:px-6 lg:px-8">
+      {/* Left: Mobile menu and page title */}
+      <div className="flex min-w-0 items-center gap-3">
         <button
+          type="button"
           onClick={onMenuClick}
-          className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
           aria-label="Open navigation"
+          className="rounded-xl p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 lg:hidden"
         >
           <Menu className="h-5 w-5" />
         </button>
-        <div>
-          <h1 className="text-base font-semibold text-white sm:text-lg">
-            {title}
-          </h1>
+
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h1 className="truncate text-[15px] font-bold tracking-tight text-slate-900 sm:text-lg">
+              {title}
+            </h1>
+          </div>
           {subtitle && (
-            <p className="hidden text-xs text-slate-400 sm:block">{subtitle}</p>
+            <p className="mt-0.5 hidden max-w-xl truncate text-[11px] text-slate-500 sm:block">
+              {subtitle}
+            </p>
           )}
         </div>
       </div>
 
-      <div className="flex items-center gap-3">
+      {/* Right: Organization, API, role and account */}
+      <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+        {/* Organization selector */}
         {organizations.length > 0 && (
-          <select
-            aria-label="Active Organization"
-            value={selectedOrgId}
-            onChange={(e) => setSelectedOrgId(e.target.value)}
-            className="hidden rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 sm:block"
-          >
-            {organizations.map((org) => (
-              <option key={org.id} value={org.id}>
-                {org.name}
-              </option>
-            ))}
-          </select>
+          <div className="relative hidden sm:block">
+            <div className="pointer-events-none absolute inset-y-0 left-3 flex items-center">
+              <Building2 className="h-3.5 w-3.5 text-slate-400" />
+            </div>
+            <select
+              aria-label="Active Organization"
+              value={selectedOrgId}
+              onChange={(e) => setSelectedOrgId(e.target.value)}
+              className="h-9 max-w-[180px] appearance-none rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-9 pr-8 text-xs font-medium text-slate-700 outline-none transition hover:border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            >
+              {organizations.map((org) => (
+                <option key={org.id} value={org.id}>
+                  {org.name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          </div>
         )}
 
+        {/* Role */}
         {currentRole && (
-          <span className="hidden rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium capitalize text-emerald-300 md:inline-flex">
+          <span className="hidden items-center rounded-full border border-blue-100 bg-blue-50 px-3 py-1.5 text-[10px] font-semibold capitalize text-blue-700 md:inline-flex">
             {currentRole}
           </span>
         )}
 
-        <div className="hidden items-center gap-2 rounded-full border border-slate-800 bg-slate-900 px-3 py-1 text-xs lg:flex">
-          <span
-            className={`h-2 w-2 rounded-full ${
-              apiStatus === "online"
-                ? "bg-emerald-400"
-                : apiStatus === "offline"
-                ? "bg-rose-400"
-                : "bg-amber-400"
-            }`}
-          />
-          <span className="text-slate-300">
-            {apiStatus === "online"
-              ? "Connected"
-              : apiStatus === "offline"
-              ? "Offline"
-              : "Checking..."}
+        {/* API status */}
+        <div
+          aria-live="polite"
+          title={status.label}
+          className={`hidden items-center gap-2 rounded-full border px-3 py-1.5 lg:inline-flex ${status.badge}`}
+        >
+          <span className={`h-1.5 w-1.5 rounded-full ${status.dot}`} />
+          <span className="text-[10px] font-semibold">
+            {status.label}
           </span>
         </div>
 
+        {/* User account */}
         {user && (
-          <button
-            type="button"
-            onClick={handleLogout}
-            title={`Sign out (${user.email})`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800 hover:text-white"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Logout</span>
-          </button>
+          <div className="flex items-center gap-2 border-l border-slate-200 pl-2 sm:pl-3">
+            <div className="hidden text-right sm:block">
+              <p className="max-w-[130px] truncate text-xs font-semibold text-slate-800">
+                {user.display_name}
+              </p>
+              <p className="max-w-[130px] truncate text-[10px] text-slate-400">
+                {user.email}
+              </p>
+            </div>
+
+            <div
+              title={user.display_name}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-[11px] font-bold text-blue-700"
+            >
+              {initials}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              title={`Sign out (${user.email})`}
+              aria-label="Sign out"
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 sm:px-3"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                Logout
+              </span>
+            </button>
+          </div>
         )}
       </div>
     </header>

@@ -1,5 +1,7 @@
+import logging
 import os
 import re
+import time
 import uuid
 from typing import Any, TypedDict
 
@@ -29,9 +31,12 @@ class CopilotState(TypedDict):
     answer: str
 
 
+logger = logging.getLogger(__name__)
+
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3.5:4b")
-OLLAMA_TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "60"))
+OLLAMA_TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "180"))
+OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30m")
 
 SYSTEM_PROMPT = (
     "You are the SYNTHFORGE AI Copilot for an enterprise synthetic tabular data "
@@ -47,6 +52,7 @@ llm = ChatOllama(
     temperature=0.2,
     num_predict=512,
     reasoning=False,
+    keep_alive=OLLAMA_KEEP_ALIVE,
     client_kwargs={"timeout": OLLAMA_TIMEOUT_SECONDS},
 )
 
@@ -176,41 +182,50 @@ def sanitize_copilot_output(text: str) -> str:
 def fidelity_agent_node(state: CopilotState) -> dict:
     ctx_data = state.get("experiment_context")
     ctx = ExperimentContext.model_validate(ctx_data) if ctx_data else None
+    start_time = time.perf_counter()
     answer = sanitize_copilot_output(
         run_fidelity_agent(question=state["question"], context=ctx, llm_client=llm)
     )
+    logger.info("Copilot fidelity_agent completed in %.2f seconds", time.perf_counter() - start_time)
     return {"answer": answer, "intent": "fidelity"}
 
 
 def privacy_agent_node(state: CopilotState) -> dict:
     ctx_data = state.get("experiment_context")
     ctx = ExperimentContext.model_validate(ctx_data) if ctx_data else None
+    start_time = time.perf_counter()
     answer = sanitize_copilot_output(
         run_privacy_agent(question=state["question"], context=ctx, llm_client=llm)
     )
+    logger.info("Copilot privacy_agent completed in %.2f seconds", time.perf_counter() - start_time)
     return {"answer": answer, "intent": "privacy"}
 
 
 def utility_agent_node(state: CopilotState) -> dict:
     ctx_data = state.get("experiment_context")
     ctx = ExperimentContext.model_validate(ctx_data) if ctx_data else None
+    start_time = time.perf_counter()
     answer = sanitize_copilot_output(
         run_utility_agent(question=state["question"], context=ctx, llm_client=llm)
     )
+    logger.info("Copilot utility_agent completed in %.2f seconds", time.perf_counter() - start_time)
     return {"answer": answer, "intent": "utility"}
 
 
 def recommendation_agent_node(state: CopilotState) -> dict:
     ctx_data = state.get("experiment_context")
     ctx = ExperimentContext.model_validate(ctx_data) if ctx_data else None
+    start_time = time.perf_counter()
     answer = sanitize_copilot_output(
         run_recommendation_agent(question=state["question"], context=ctx, llm_client=llm)
     )
+    logger.info("Copilot recommendation_agent completed in %.2f seconds", time.perf_counter() - start_time)
     return {"answer": answer, "intent": "recommendation"}
 
 
 def generate_answer(state: CopilotState) -> dict:
     context_prompt = state.get("context_prompt") or build_llm_context_prompt(None)
+    start_time = time.perf_counter()
     response = llm.invoke(
         [
             SystemMessage(content=SYSTEM_PROMPT),
@@ -218,6 +233,7 @@ def generate_answer(state: CopilotState) -> dict:
             HumanMessage(content=state["question"]),
         ]
     )
+    logger.info("Copilot LLM inference completed in %.2f seconds", time.perf_counter() - start_time)
     return {"answer": sanitize_copilot_output(str(response.content)), "intent": "general"}
 
 

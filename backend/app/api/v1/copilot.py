@@ -1,4 +1,5 @@
 import json
+import logging
 import uuid
 from typing import Any
 from urllib.request import urlopen
@@ -29,6 +30,7 @@ from app.services.copilot.graph import (
 )
 
 router = APIRouter(tags=["Copilot"])
+logger = logging.getLogger(__name__)
 
 
 @router.get("/copilot/health", response_model=CopilotHealthResponse)
@@ -181,6 +183,7 @@ def chat_with_copilot(
         )
     except Exception as exc:
         msg = str(exc).lower()
+        logger.exception("Copilot execution failed")
         if "timeout" in msg or "timed out" in msg:
             raise HTTPException(status_code=504, detail="Local LLM request timed out")
         if "connect" in msg or "refused" in msg:

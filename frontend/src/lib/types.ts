@@ -257,6 +257,61 @@ export interface EvaluationRun {
 }
 
 
+export interface UtilityMetricStats {
+  mean: number;
+  std: number | null;
+  min: number;
+  max: number;
+  iqr: number;
+  valid_splits: number;
+}
+
+export interface UtilityPairedDiffStats extends UtilityMetricStats {
+  metric: string;
+  definition: string;
+}
+
+export interface UtilitySplitRun {
+  seed: number;
+  trtr_primary: number;
+  tstr_primary: number;
+  paired_diff: number;
+  tstr_to_trtr_ratio: number;
+  utility_score: number;
+  real_test_rows: number;
+  trtr: Record<string, number | Record<string, number> | null>;
+  tstr: Record<string, number | Record<string, number> | null>;
+  missing_synthetic_classes?: string[];
+}
+
+export interface UtilityFailedSplit {
+  seed: number;
+  error: string;
+}
+
+export interface UtilityRepeatedEvaluation {
+  n_splits_requested: number;
+  n_splits_succeeded: number;
+  n_splits_failed: number;
+  seeds_requested: number[];
+  seeds_succeeded: number[];
+  stability_label: string;
+  stability_methodology?: string;
+  win_rate: number;
+  near_parity_rate: number;
+  utility_score_stats: UtilityMetricStats;
+  ratio_stats: UtilityMetricStats;
+  paired_diff_stats: UtilityPairedDiffStats;
+  r2_diff_stats?: UtilityMetricStats | null;
+  trtr_stats: Record<string, UtilityMetricStats>;
+  tstr_stats: Record<string, UtilityMetricStats>;
+  missing_synthetic_classes_union?: string[];
+  splits_with_missing_classes?: number;
+  per_split_runs: UtilitySplitRun[];
+  failed_splits: UtilityFailedSplit[];
+  statistical_limitations: string[];
+}
+
 export interface UtilityEvaluationRun {
   id: string;
   synthesis_run_id: string;
@@ -274,12 +329,24 @@ export interface UtilityEvaluationRun {
     real_train_rows: number;
     real_test_rows: number;
     synthetic_train_rows: number;
-    trtr: Record<string, number | null>;
-    tstr: Record<string, number | null>;
+    real_test_class_distribution?: Record<string, number> | null;
+    class_balance_summary?: {
+      num_classes: number;
+      min_class_count: number;
+      max_class_proportion: number;
+      all_classes_in_test: boolean;
+      all_test_classes_in_train: boolean;
+      missing_synthetic_classes: string[];
+    } | null;
+    evaluation_confidence?: string;
+    reliability_warning?: string | null;
+    trtr: Record<string, number | Record<string, number> | null>;
+    tstr: Record<string, number | Record<string, number> | null>;
     primary_metric: string;
     tstr_to_trtr_ratio: number;
     utility_score: number;
     privacy_notice: string;
+    repeated_evaluation?: UtilityRepeatedEvaluation;
   } | null;
   privacy_notice: string;
   error_message: string | null;

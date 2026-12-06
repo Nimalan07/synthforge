@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class UtilityEvaluationRequest(BaseModel):
@@ -11,6 +11,21 @@ class UtilityEvaluationRequest(BaseModel):
     test_size: float = Field(default=0.2, ge=0.05, le=0.5)
     random_seed: int = 42
     model_family: Literal["random_forest", "linear"] = "random_forest"
+    n_splits: int = Field(default=1, ge=1, le=30)
+    seeds: list[int] | None = None
+
+    @model_validator(mode="after")
+    def validate_repeated_config(self) -> "UtilityEvaluationRequest":
+        if self.seeds is not None:
+            if len(self.seeds) == 0:
+                raise ValueError("seeds cannot be empty when provided")
+            if len(self.seeds) != self.n_splits:
+                raise ValueError(
+                    f"Length of seeds ({len(self.seeds)}) must match n_splits ({self.n_splits})"
+                )
+            if len(set(self.seeds)) != len(self.seeds):
+                raise ValueError("seeds must not contain duplicate values")
+        return self
 
 
 class UtilityEvaluationRunRead(BaseModel):

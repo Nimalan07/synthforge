@@ -212,6 +212,8 @@ export const api = {
       model_family?: "random_forest" | "linear";
       test_size?: number;
       random_seed?: number;
+      n_splits?: number;
+      seeds?: number[] | null;
     }
   ) =>
     request<UtilityEvaluationRun>(

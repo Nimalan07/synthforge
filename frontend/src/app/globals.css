@@ -1,26 +1,1229 @@
+/* ============================================================
+   SYNTHFORGE
+   AstroWind-inspired Enterprise SaaS Design System
+   Tailwind CSS v4
+   ============================================================ */
+
+/* Fonts */
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap");
+
 @import "tailwindcss";
 
+/* ============================================================
+   1. TAILWIND THEME TOKENS
+   ============================================================ */
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+
+  --color-brand-50: #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-200: #bfdbfe;
+  --color-brand-300: #93c5fd;
+  --color-brand-400: #60a5fa;
+  --color-brand-500: #3b82f6;
+  --color-brand-600: #0161ef;
+  --color-brand-700: #0050cf;
+  --color-brand-800: #1e40af;
+  --color-brand-900: #1e3a8a;
+
+  --color-background: #f8fafc;
+  --color-foreground: #101828;
+
+  --color-surface: #ffffff;
+  --color-surface-secondary: #f8fafc;
+
+  --color-muted: #64748b;
+  --color-border: #e2e8f0;
+
+  --radius-card: 1rem;
+  --radius-panel: 1.25rem;
+}
+
+/* ============================================================
+   2. DESIGN TOKENS
+   ============================================================ */
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
+
+  /* Brand */
+  --aw-primary: #0161ef;
+  --aw-primary-hover: #0050cf;
+  --aw-primary-active: #003fa8;
+  --aw-primary-soft: #eff6ff;
+  --aw-primary-border: #bfdbfe;
+
+  /* Backgrounds */
+  --aw-background: #f8fafc;
+  --aw-background-secondary: #f1f5f9;
+  --aw-surface: #ffffff;
+  --aw-surface-soft: #f8fafc;
+  --aw-surface-hover: #f1f5f9;
+
+  /* Typography */
+  --aw-text: #101828;
+  --aw-text-secondary: #475569;
+  --aw-text-muted: #94a3b8;
+  --aw-text-inverse: #ffffff;
+
+  /* Borders */
+  --aw-border: #e2e8f0;
+  --aw-border-strong: #cbd5e1;
+
+  /* Semantic colors */
+  --aw-success: #059669;
+  --aw-success-soft: #ecfdf5;
+
+  --aw-warning: #d97706;
+  --aw-warning-soft: #fffbeb;
+
+  --aw-danger: #e11d48;
+  --aw-danger-soft: #fff1f2;
+
+  --aw-info: #2563eb;
+  --aw-info-soft: #eff6ff;
+
+  /* Radius */
+  --aw-radius-sm: 8px;
+  --aw-radius: 12px;
+  --aw-radius-lg: 16px;
+  --aw-radius-xl: 22px;
+  --aw-radius-full: 9999px;
+
+  /* Shadows */
+  --aw-shadow-sm:
+    0 1px 2px rgba(15, 23, 42, 0.04);
+
+  --aw-shadow:
+    0 4px 18px -8px rgba(15, 23, 42, 0.10);
+
+  --aw-shadow-lg:
+    0 12px 32px -12px rgba(15, 23, 42, 0.15);
+
+  --aw-shadow-blue:
+    0 8px 20px rgba(1, 97, 239, 0.16);
+
+  /* Layout */
+  --aw-sidebar-width: 260px;
+  --aw-header-height: 68px;
+
+  /* Motion */
+  --aw-transition: 180ms ease;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+/* ============================================================
+   3. GLOBAL RESET AND BASE
+   ============================================================ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  min-height: 100%;
+  scroll-behavior: smooth;
+  color-scheme: light;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  min-height: 100vh;
+  margin: 0;
+
+  background: var(--aw-background);
+  color: var(--aw-text);
+
+  font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+img,
+svg,
+video,
+canvas {
+  max-width: 100%;
+}
+
+img {
+  height: auto;
+}
+
+::selection {
+  color: #003b9e;
+  background: #bfdbfe;
+}
+
+:focus-visible {
+  outline: 3px solid rgba(1, 97, 239, 0.28);
+  outline-offset: 3px;
+}
+
+/* ============================================================
+   4. APPLICATION BACKGROUND
+   ============================================================ */
+
+.astrowind-theme {
+  min-height: 100vh;
+
+  background:
+    radial-gradient(
+      ellipse at 8% 0%,
+      rgba(1, 97, 239, 0.055),
+      transparent 34rem
+    ),
+    radial-gradient(
+      ellipse at 95% 8%,
+      rgba(56, 189, 248, 0.045),
+      transparent 30rem
+    ),
+    var(--aw-background);
+
+  color: var(--aw-text);
+}
+
+/* ============================================================
+   5. LEGACY DARK THEME COMPATIBILITY
+   Converts common existing slate utilities into light surfaces.
+   ============================================================ */
+
+/* Page backgrounds */
+
+.astrowind-theme [class~="bg-slate-950"],
+.astrowind-theme [class~="bg-slate-950/80"],
+.astrowind-theme [class~="bg-slate-950/60"],
+.astrowind-theme [class~="bg-slate-950/40"] {
+  background-color: var(--aw-background) !important;
+}
+
+.astrowind-theme [class~="bg-slate-900"],
+.astrowind-theme [class~="bg-slate-900/90"],
+.astrowind-theme [class~="bg-slate-900/80"],
+.astrowind-theme [class~="bg-slate-900/70"],
+.astrowind-theme [class~="bg-slate-900/60"] {
+  background-color: var(--aw-surface) !important;
+}
+
+.astrowind-theme [class~="bg-slate-800"],
+.astrowind-theme [class~="bg-slate-800/80"],
+.astrowind-theme [class~="bg-slate-800/60"],
+.astrowind-theme [class~="bg-slate-800/40"] {
+  background-color: var(--aw-surface-soft) !important;
+}
+
+/* Borders */
+
+.astrowind-theme [class~="border-slate-950"],
+.astrowind-theme [class~="border-slate-900"],
+.astrowind-theme [class~="border-slate-800"],
+.astrowind-theme [class~="border-slate-800/80"],
+.astrowind-theme [class~="border-slate-800/60"],
+.astrowind-theme [class~="border-slate-700"],
+.astrowind-theme [class~="border-slate-700/80"],
+.astrowind-theme [class~="border-slate-600"] {
+  border-color: var(--aw-border) !important;
+}
+
+/* Text */
+
+.astrowind-theme [class~="text-slate-50"],
+.astrowind-theme [class~="text-slate-100"],
+.astrowind-theme [class~="text-slate-200"] {
+  color: var(--aw-text) !important;
+}
+
+.astrowind-theme [class~="text-slate-300"] {
+  color: var(--aw-text-secondary) !important;
+}
+
+.astrowind-theme [class~="text-slate-400"],
+.astrowind-theme [class~="text-slate-500"] {
+  color: var(--aw-text-muted) !important;
+}
+
+/* White text defaults to dark text on converted light surfaces.
+   Colored interactive elements are restored below. */
+
+.astrowind-theme [class~="text-white"] {
+  color: var(--aw-text) !important;
+}
+
+/* Preserve white text on saturated backgrounds. */
+
+.astrowind-theme
+:is(
+  button,
+  a,
+  [role="button"],
+  [class*="bg-blue-"],
+  [class*="bg-indigo-"],
+  [class*="bg-sky-"],
+  [class*="bg-emerald-"],
+  [class*="bg-green-"],
+  [class*="bg-teal-"],
+  [class*="bg-cyan-"],
+  [class*="bg-violet-"],
+  [class*="bg-purple-"],
+  [class*="bg-rose-"],
+  [class*="bg-red-"]
+)[class~="text-white"],
+.astrowind-theme
+:is(
+  button,
+  a,
+  [role="button"],
+  [class*="bg-blue-"],
+  [class*="bg-indigo-"],
+  [class*="bg-sky-"],
+  [class*="bg-emerald-"],
+  [class*="bg-green-"],
+  [class*="bg-teal-"],
+  [class*="bg-cyan-"],
+  [class*="bg-violet-"],
+  [class*="bg-purple-"],
+  [class*="bg-rose-"],
+  [class*="bg-red-"]
+) [class~="text-white"] {
+  color: #ffffff !important;
+}
+
+/* Hover backgrounds */
+
+.astrowind-theme [class~="hover:bg-slate-900"]:hover,
+.astrowind-theme [class~="hover:bg-slate-800"]:hover,
+.astrowind-theme [class~="hover:bg-slate-800/40"]:hover,
+.astrowind-theme [class~="hover:bg-slate-700"]:hover {
+  background-color: var(--aw-surface-hover) !important;
+}
+
+/* Hover text */
+
+.astrowind-theme [class~="hover:text-white"]:hover {
+  color: var(--aw-text) !important;
+}
+
+/* ============================================================
+   6. NAVIGATION
+   ============================================================ */
+
+/* Sidebar */
+
+.astrowind-theme aside {
+  background-color: rgba(255, 255, 255, 0.97);
+  border-color: var(--aw-border);
+}
+
+.astrowind-theme aside a {
+  border-radius: var(--aw-radius-sm);
+  transition:
+    background-color var(--aw-transition),
+    color var(--aw-transition);
+}
+
+.astrowind-theme aside a:hover {
+  color: var(--aw-primary);
+  background-color: var(--aw-primary-soft);
+}
+
+.astrowind-theme aside a[aria-current="page"] {
+  color: var(--aw-primary);
+  background-color: var(--aw-primary-soft);
+  font-weight: 600;
+}
+
+.astrowind-theme aside a[aria-current="page"] svg {
+  color: var(--aw-primary);
+}
+
+/* Top navigation */
+
+.astrowind-theme header {
+  background-color: rgba(255, 255, 255, 0.92);
+  border-color: var(--aw-border);
+
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.astrowind-theme header h1 {
+  color: var(--aw-text);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+}
+
+/* ============================================================
+   7. CARDS AND PANELS
+   ============================================================ */
+
+.aw-card {
+  padding: 24px;
+
+  background: var(--aw-surface);
+  border: 1px solid var(--aw-border);
+  border-radius: var(--aw-radius-lg);
+
+  box-shadow: var(--aw-shadow);
+
+  transition:
+    border-color var(--aw-transition),
+    box-shadow var(--aw-transition),
+    transform var(--aw-transition);
+}
+
+.aw-card:hover {
+  border-color: var(--aw-border-strong);
+  box-shadow: var(--aw-shadow-lg);
+}
+
+/* Existing Tailwind card compatibility.
+   Avoid applying hover animations to every bordered element. */
+
+.astrowind-theme .rounded-xl.border,
+.astrowind-theme .rounded-2xl.border {
+  border-color: var(--aw-border) !important;
+  box-shadow: var(--aw-shadow);
+}
+
+.astrowind-theme .rounded-xl.border:hover,
+.astrowind-theme .rounded-2xl.border:hover {
+  border-color: var(--aw-border-strong) !important;
+}
+
+/* ============================================================
+   8. BUTTON SYSTEM
+   ============================================================ */
+
+.aw-button-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+
+  min-height: 40px;
+  padding: 10px 18px;
+
+  color: #ffffff !important;
+  background: var(--aw-primary);
+  border: 1px solid var(--aw-primary);
+  border-radius: var(--aw-radius-sm);
+
+  font-size: 13px;
+  font-weight: 600;
+
+  box-shadow: var(--aw-shadow-blue);
+
+  transition:
+    background-color var(--aw-transition),
+    border-color var(--aw-transition),
+    box-shadow var(--aw-transition),
+    transform var(--aw-transition);
+}
+
+.aw-button-primary:hover {
+  color: #ffffff !important;
+  background: var(--aw-primary-hover);
+  border-color: var(--aw-primary-hover);
+  box-shadow: 0 8px 22px rgba(1, 97, 239, 0.22);
+  transform: translateY(-1px);
+}
+
+.aw-button-primary:active {
+  background: var(--aw-primary-active);
+  transform: translateY(0);
+}
+
+.aw-button-primary:disabled {
+  transform: none;
+  box-shadow: none;
+}
+
+.aw-button-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+
+  min-height: 40px;
+  padding: 10px 18px;
+
+  color: #334155;
+  background: #ffffff;
+  border: 1px solid var(--aw-border);
+  border-radius: var(--aw-radius-sm);
+
+  font-size: 13px;
+  font-weight: 600;
+
+  transition:
+    background-color var(--aw-transition),
+    border-color var(--aw-transition),
+    color var(--aw-transition);
+}
+
+.aw-button-secondary:hover {
+  color: var(--aw-primary);
+  background: var(--aw-primary-soft);
+  border-color: var(--aw-primary-border);
+}
+
+.aw-button-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+
+  min-height: 40px;
+  padding: 10px 18px;
+
+  color: #ffffff;
+  background: var(--aw-danger);
+  border: 1px solid var(--aw-danger);
+  border-radius: var(--aw-radius-sm);
+
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.aw-button-danger:hover {
+  background: #be123c;
+}
+
+/* ============================================================
+   9. FORMS AND INPUTS
+   ============================================================ */
+
+.astrowind-theme input,
+.astrowind-theme select,
+.astrowind-theme textarea {
+  color: var(--aw-text);
+  background-color: #ffffff;
+  border-color: var(--aw-border);
+  border-radius: var(--aw-radius-sm);
+}
+
+.astrowind-theme input::placeholder,
+.astrowind-theme textarea::placeholder {
+  color: var(--aw-text-muted);
+}
+
+.astrowind-theme input:focus,
+.astrowind-theme select:focus,
+.astrowind-theme textarea:focus {
+  border-color: var(--aw-primary);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(1, 97, 239, 0.10);
+}
+
+.astrowind-theme input:disabled,
+.astrowind-theme select:disabled,
+.astrowind-theme textarea:disabled {
+  color: var(--aw-text-muted);
+  background-color: var(--aw-surface-soft);
+  cursor: not-allowed;
+}
+
+.astrowind-theme input[type="checkbox"],
+.astrowind-theme input[type="radio"] {
+  accent-color: var(--aw-primary);
+}
+
+/* ============================================================
+   10. TABLES
+   ============================================================ */
+
+.astrowind-theme table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+
+  font-size: 13px;
+}
+
+.astrowind-theme thead {
+  background-color: #f8fafc;
+}
+
+.astrowind-theme th {
+  padding: 13px 16px;
+
+  color: #64748b;
+  background-color: #f8fafc;
+
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-align: left;
+  text-transform: uppercase;
+
+  border-bottom: 1px solid var(--aw-border);
+}
+
+.astrowind-theme td {
+  padding: 14px 16px;
+
+  color: #334155;
+
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.astrowind-theme tbody tr {
+  transition: background-color var(--aw-transition);
+}
+
+.astrowind-theme tbody tr:hover {
+  background-color: #f8fafc;
+}
+
+/* ============================================================
+   11. TYPOGRAPHY
+   ============================================================ */
+
+.aw-eyebrow {
+  color: var(--aw-primary);
+
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.aw-heading {
+  color: var(--aw-text);
+
+  font-size: clamp(24px, 3vw, 36px);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.045em;
+}
+
+.aw-description {
+  max-width: 720px;
+
+  color: var(--aw-text-secondary);
+
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.aw-section-title {
+  color: var(--aw-text);
+
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.aw-section-description {
+  margin-top: 5px;
+
+  color: var(--aw-text-muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+/* ============================================================
+   12. KPI / METRIC CARDS
+   ============================================================ */
+
+.aw-kpi {
+  min-width: 0;
+  padding: 22px;
+
+  background: var(--aw-surface);
+  border: 1px solid var(--aw-border);
+  border-radius: var(--aw-radius-lg);
+
+  box-shadow: var(--aw-shadow);
+}
+
+.aw-kpi-label {
+  color: var(--aw-text-secondary);
+
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.aw-kpi-value {
+  margin-top: 10px;
+
+  color: var(--aw-text);
+
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.045em;
+}
+
+.aw-kpi-caption {
+  margin-top: 7px;
+
+  color: var(--aw-text-muted);
+  font-size: 11px;
+}
+
+/* ============================================================
+   13. STATUS BADGES
+   ============================================================ */
+
+.aw-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+
+  width: fit-content;
+  padding: 5px 10px;
+
+  border-radius: var(--aw-radius-full);
+
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.aw-badge-success {
+  color: #047857;
+  background: var(--aw-success-soft);
+}
+
+.aw-badge-warning {
+  color: #b45309;
+  background: var(--aw-warning-soft);
+}
+
+.aw-badge-danger {
+  color: #be123c;
+  background: var(--aw-danger-soft);
+}
+
+.aw-badge-info {
+  color: #1d4ed8;
+  background: var(--aw-info-soft);
+}
+
+/* ============================================================
+   14. CHARTS AND DATA VISUALIZATION
+   ============================================================ */
+
+.aw-chart {
+  min-width: 0;
+  padding: 22px;
+
+  background: var(--aw-surface);
+  border: 1px solid var(--aw-border);
+  border-radius: var(--aw-radius-lg);
+
+  box-shadow: var(--aw-shadow);
+}
+
+.aw-chart-title {
+  color: var(--aw-text);
+
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.aw-chart-description {
+  margin-top: 5px;
+
+  color: var(--aw-text-muted);
+  font-size: 11px;
+}
+
+/* Chart tooltip styling for common chart libraries */
+
+.aw-chart-tooltip {
+  padding: 10px 13px;
+
+  background: #ffffff;
+  border: 1px solid var(--aw-border);
+  border-radius: var(--aw-radius);
+
+  box-shadow: var(--aw-shadow-lg);
+
+  color: var(--aw-text);
+  font-size: 12px;
+}
+
+/* ============================================================
+   15. DATASET / FILE UPLOAD AREA
+   ============================================================ */
+
+.aw-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+
+  min-height: 180px;
+  padding: 28px;
+
+  background: #ffffff;
+  border: 1.5px dashed #cbd5e1;
+  border-radius: var(--aw-radius-lg);
+
+  text-align: center;
+
+  transition:
+    border-color var(--aw-transition),
+    background-color var(--aw-transition);
+}
+
+.aw-dropzone:hover,
+.aw-dropzone[data-dragging="true"] {
+  background: var(--aw-primary-soft);
+  border-color: var(--aw-primary);
+}
+
+.aw-dropzone-title {
+  color: var(--aw-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.aw-dropzone-description {
+  color: var(--aw-text-muted);
+  font-size: 12px;
+}
+
+/* ============================================================
+   16. EMPTY STATES
+   ============================================================ */
+
+.aw-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+
+  min-height: 220px;
+  padding: 32px;
+
+  background: #ffffff;
+  border: 1px dashed var(--aw-border-strong);
+  border-radius: var(--aw-radius-lg);
+
+  text-align: center;
+}
+
+.aw-empty-state-title {
+  color: var(--aw-text);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.aw-empty-state-description {
+  max-width: 420px;
+  color: var(--aw-text-muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+/* ============================================================
+   17. LOADING AND SKELETON STATES
+   ============================================================ */
+
+.aw-skeleton {
+  overflow: hidden;
+  position: relative;
+
+  background: #e2e8f0;
+  border-radius: var(--aw-radius-sm);
+}
+
+.aw-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+
+  background:
+    linear-gradient(
+      90deg,
+      transparent,
+      rgba(255, 255, 255, 0.65),
+      transparent
+    );
+
+  transform: translateX(-100%);
+  animation: aw-shimmer 1.5s infinite;
+}
+
+@keyframes aw-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+/* ============================================================
+   18. SCROLLBARS
+   ============================================================ */
+
+.astrowind-theme * {
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.astrowind-theme ::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.astrowind-theme ::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 20px;
+}
+
+.astrowind-theme ::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+.astrowind-theme ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ============================================================
+   19. RESPONSIVE DESIGN
+   ============================================================ */
+
+@media (max-width: 1024px) {
+  .aw-card {
+    padding: 20px;
+  }
+
+  .aw-chart {
+    padding: 18px;
+  }
+}
+
+@media (max-width: 768px) {
+  :root {
+    --aw-header-height: 60px;
+  }
+
+  body {
+    font-size: 13px;
+  }
+
+  .aw-card {
+    padding: 17px;
+    border-radius: var(--aw-radius);
+  }
+
+  .aw-kpi {
+    padding: 17px;
+  }
+
+  .aw-kpi-value {
+    font-size: 25px;
+  }
+
+  .aw-chart {
+    padding: 16px;
+    border-radius: var(--aw-radius);
+  }
+
+  .aw-heading {
+    font-size: 26px;
+  }
+
+  /* Tables can scroll horizontally on smaller screens. */
+
+  .aw-table-wrapper {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .aw-table-wrapper table {
+    min-width: 600px;
+  }
+}
+
+@media (max-width: 480px) {
+  .aw-button-primary,
+  .aw-button-secondary {
+    min-height: 38px;
+    padding: 9px 13px;
+    font-size: 12px;
+  }
+
+  .aw-heading {
+    font-size: 23px;
+  }
+
+  .aw-description {
+    font-size: 13px;
+  }
+
+  .aw-empty-state {
+    min-height: 180px;
+    padding: 22px;
+  }
+}
+
+/* ============================================================
+   20. ACCESSIBILITY
+   ============================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ============================================================
+   19. LIGHT THEME POLISH & LEGACY COMPONENT NORMALIZATION
+   Keeps older route markup visually consistent with the shared
+   AstroWind-inspired system without changing page behavior.
+   ============================================================ */
+
+.astrowind-theme {
+  color: var(--aw-text);
+  background-color: var(--aw-background);
+}
+
+.astrowind-theme main {
+  min-width: 0;
+}
+
+/* Give legacy panels a consistent surface and calmer elevation. */
+.astrowind-theme [class~="bg-slate-900/60"],
+.astrowind-theme [class~="bg-slate-900/70"],
+.astrowind-theme [class~="bg-slate-900/80"],
+.astrowind-theme [class~="bg-slate-800/60"],
+.astrowind-theme [class~="bg-slate-800/80"] {
+  background-color: var(--aw-surface) !important;
+}
+
+.astrowind-theme [class~="bg-slate-800"],
+.astrowind-theme [class~="bg-slate-700"] {
+  background-color: var(--aw-surface-secondary) !important;
+}
+
+.astrowind-theme [class~="border-slate-800"],
+.astrowind-theme [class~="border-slate-700"],
+.astrowind-theme [class~="border-slate-600"] {
+  border-color: var(--aw-border) !important;
+}
+
+/* Muted and bright-on-dark text utilities become readable on white. */
+.astrowind-theme [class~="text-slate-400"],
+.astrowind-theme [class~="text-slate-500"] {
+  color: #64748b !important;
+}
+
+.astrowind-theme [class~="text-slate-300"] {
+  color: #475569 !important;
+}
+
+.astrowind-theme :not(pre):not(code)[class~="text-emerald-300"],
+.astrowind-theme :not(pre):not(code)[class~="text-emerald-400"] {
+  color: #047857 !important;
+}
+
+.astrowind-theme :not(pre):not(code)[class~="text-rose-300"],
+.astrowind-theme :not(pre):not(code)[class~="text-rose-400"] {
+  color: #be123c !important;
+}
+
+.astrowind-theme :not(pre):not(code)[class~="text-amber-200"],
+.astrowind-theme :not(pre):not(code)[class~="text-amber-300"],
+.astrowind-theme :not(pre):not(code)[class~="text-amber-400"] {
+  color: #b45309 !important;
+}
+
+.astrowind-theme :not(pre):not(code)[class~="text-cyan-300"],
+.astrowind-theme :not(pre):not(code)[class~="text-cyan-400"] {
+  color: #0e7490 !important;
+}
+
+.astrowind-theme :not(pre):not(code)[class~="text-violet-300"],
+.astrowind-theme :not(pre):not(code)[class~="text-violet-400"] {
+  color: #6d28d9 !important;
+}
+
+/* Keep terminal output and code samples intentionally dark/high contrast. */
+.astrowind-theme pre[class~="bg-slate-950"],
+.astrowind-theme pre [class~="bg-slate-950"] {
+  color: #d1fae5 !important;
+  background-color: #0f172a !important;
+}
+
+.astrowind-theme pre [class~="text-emerald-300"],
+.astrowind-theme pre [class~="text-emerald-400"],
+.astrowind-theme pre [class~="text-cyan-300"],
+.astrowind-theme pre [class~="text-cyan-400"],
+.astrowind-theme pre [class~="text-amber-300"],
+.astrowind-theme pre [class~="text-rose-300"] {
+  color: inherit !important;
+}
+
+/* Status colors used by legacy pages. */
+.astrowind-theme [class~="bg-emerald-500/15"] {
+  color: #047857 !important;
+  background-color: #ecfdf5 !important;
+  border-color: #a7f3d0 !important;
+}
+
+.astrowind-theme [class~="bg-amber-500/15"],
+.astrowind-theme [class~="bg-amber-500/10"] {
+  color: #b45309 !important;
+  background-color: #fffbeb !important;
+  border-color: #fde68a !important;
+}
+
+.astrowind-theme [class~="bg-rose-500/15"],
+.astrowind-theme [class~="bg-rose-500/10"] {
+  color: #be123c !important;
+  background-color: #fff1f2 !important;
+  border-color: #fecdd3 !important;
+}
+
+.astrowind-theme [class~="bg-cyan-500/15"] {
+  color: #0e7490 !important;
+  background-color: #ecfeff !important;
+  border-color: #a5f3fc !important;
+}
+
+/* Consistent control treatment across all routes. */
+.astrowind-theme button:not(:disabled) {
+  transition:
+    color var(--aw-transition),
+    background-color var(--aw-transition),
+    border-color var(--aw-transition),
+    box-shadow var(--aw-transition),
+    transform var(--aw-transition);
+}
+
+.astrowind-theme input,
+.astrowind-theme select,
+.astrowind-theme textarea {
+  min-height: 38px;
+  border-radius: 10px;
+}
+
+.astrowind-theme input[type="checkbox"],
+.astrowind-theme input[type="radio"] {
+  min-height: auto;
+}
+
+/* Responsive tables remain usable on narrower screens. */
+.astrowind-theme table {
+  min-width: 620px;
+}
+
+.astrowind-theme :where(.overflow-x-auto) {
+  max-width: 100%;
+  overscroll-behavior-x: contain;
+}
+
+/* Softer, consistent focus and hover feedback. */
+.astrowind-theme a:focus-visible,
+.astrowind-theme button:focus-visible,
+.astrowind-theme input:focus-visible,
+.astrowind-theme select:focus-visible,
+.astrowind-theme textarea:focus-visible {
+  outline-color: rgba(1, 97, 239, 0.45);
+}
+
+.astrowind-theme .rounded-xl.border,
+.astrowind-theme .rounded-2xl.border {
+  background-clip: padding-box;
+}
+
+@media (max-width: 640px) {
+  .aw-card,
+  .aw-chart {
+    padding: 16px;
+    border-radius: 14px;
+  }
+
+  .astrowind-theme th,
+  .astrowind-theme td {
+    padding: 11px 12px;
+  }
+}
+
+/* Additional legacy opacity variants found in secondary workflows. */
+.astrowind-theme [class~="bg-slate-950/30"],
+.astrowind-theme [class~="bg-slate-950/40"],
+.astrowind-theme [class~="bg-slate-950/60"],
+.astrowind-theme [class~="bg-slate-950/70"] {
+  background-color: var(--aw-background) !important;
+}
+
+.astrowind-theme [class~="bg-slate-900/40"],
+.astrowind-theme [class~="bg-slate-800/30"],
+.astrowind-theme [class~="bg-slate-800/40"] {
+  background-color: var(--aw-surface-secondary) !important;
+}
+
+.astrowind-theme [class~="bg-slate-500/15"] {
+  color: #475569 !important;
+  background-color: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+}
+
+.astrowind-theme [class~="bg-violet-500/15"],
+.astrowind-theme [class~="bg-violet-500/10"] {
+  color: #6d28d9 !important;
+  background-color: #f5f3ff !important;
+  border-color: #ddd6fe !important;
+}
+
+.astrowind-theme [class~="border-rose-500/30"] {
+  border-color: #fecdd3 !important;
+}
+
+.astrowind-theme [class~="border-emerald-500/30"],
+.astrowind-theme [class~="border-emerald-500/40"] {
+  border-color: #a7f3d0 !important;
+}
+
+.astrowind-theme [class~="border-amber-500/30"],
+.astrowind-theme [class~="border-amber-500/40"],
+.astrowind-theme [class~="border-amber-500/25"] {
+  border-color: #fde68a !important;
+}
+
+.astrowind-theme [class~="border-violet-500/30"] {
+  border-color: #ddd6fe !important;
+}
+
+.astrowind-theme [class~="border-cyan-500/30"] {
+  border-color: #a5f3fc !important;
 }

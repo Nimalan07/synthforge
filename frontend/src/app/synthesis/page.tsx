@@ -34,6 +34,8 @@ export default function SynthesisPage() {
   const [submitting, setSubmitting] = useState(false);
   const [evaluatingId, setEvaluatingId] = useState<string | null>(null);
   const [utilityTarget, setUtilityTarget] = useState("purchased");
+  const [utilitySplits, setUtilitySplits] = useState<number>(1);
+  const [utilitySeedsInput, setUtilitySeedsInput] = useState<string>("");
   const [utilityRunId, setUtilityRunId] = useState<string | null>(null);
   const [privacyRunId, setPrivacyRunId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -119,14 +121,58 @@ export default function SynthesisPage() {
       setFormError("Enter a target column name for ML utility evaluation");
       return;
     }
+    if (!Number.isInteger(utilitySplits) || utilitySplits < 1 || utilitySplits > 30) {
+      setFormError("Utility splits must be an integer between 1 and 30");
+      return;
+    }
+
+    let parsedSeeds: number[] | null = null;
+    const rawSeeds = utilitySeedsInput.trim();
+    if (rawSeeds.length > 0) {
+      const parts = rawSeeds.split(",").map((s) => s.trim()).filter(Boolean);
+      if (parts.length === 0) {
+        setFormError("Explicit seeds cannot be empty");
+        return;
+      }
+      const nums = parts.map((p) => Number(p));
+      if (nums.some((n) => !Number.isInteger(n))) {
+        setFormError("Explicit seeds must be comma-separated integers");
+        return;
+      }
+      if (nums.length !== utilitySplits) {
+        setFormError(
+          `Seed count (${nums.length}) must match number of splits (${utilitySplits})`
+        );
+        return;
+      }
+      if (new Set(nums).size !== nums.length) {
+        setFormError("Explicit seeds must not contain duplicates");
+        return;
+      }
+      parsedSeeds = nums;
+    }
+
     setUtilityRunId(runId);
     setFormError(null);
     try {
-      const u = await api.runUtilityEvaluation(runId, {
+      const payload: {
+        target_column: string;
+        task_type: "auto";
+        model_family: "random_forest";
+        n_splits?: number;
+        seeds?: number[] | null;
+      } = {
         target_column: utilityTarget.trim(),
         task_type: "auto",
         model_family: "random_forest",
-      });
+      };
+      if (utilitySplits > 1 || parsedSeeds !== null) {
+        payload.n_splits = utilitySplits;
+        if (parsedSeeds !== null) {
+          payload.seeds = parsedSeeds;
+        }
+      }
+      const u = await api.runUtilityEvaluation(runId, payload);
       router.push(`/utility/${u.id}`);
     } catch (err) {
       setFormError(
@@ -420,17 +466,41 @@ export default function SynthesisPage() {
             <h2 className="text-sm font-semibold text-white">
               Synthesis Run History
             </h2>
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <label className="text-slate-400">ML Utility Target:</label>
               <input
                 type="text"
                 value={utilityTarget}
                 onChange={(e) => setUtilityTarget(e.target.value)}
                 placeholder="target column"
-                className="w-36 rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-white"
+                className="w-32 rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-white"
+              />
+              <label className="text-slate-400">Splits:</label>
+              <input
+                type="number"
+                min={1}
+                max={30}
+                value={utilitySplits}
+                onChange={(e) => setUtilitySplits(Number(e.target.value) || 1)}
+                title="Number of repeated holdout splits (1-30). Repeated splits measure sensitivity to real-data partitioning."
+                className="w-16 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
+              />
+              <label className="text-slate-400">Seeds (opt):</label>
+              <input
+                type="text"
+                value={utilitySeedsInput}
+                onChange={(e) => setUtilitySeedsInput(e.target.value)}
+                placeholder="e.g. 42,43,44"
+                title="Optional comma-separated seeds matching split count. Repeated splits measure sensitivity to real-data partitioning."
+                className="w-28 rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-white"
               />
             </div>
           </div>
+          {(utilitySplits > 1 || utilitySeedsInput.trim().length > 0) && (
+            <p className="mt-2 text-[11px] text-slate-400">
+              Repeated evaluation ({utilitySplits} split{utilitySplits !== 1 ? "s" : ""}) measures sensitivity to real-data partitioning for a fixed synthetic dataset.
+            </p>
+          )}
 
           {error && <p className="mt-3 text-xs text-rose-400">{error}</p>}
 

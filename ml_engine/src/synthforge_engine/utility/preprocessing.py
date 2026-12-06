@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
@@ -31,18 +33,28 @@ def split_real_dataset(
     random_seed: int,
 ) -> tuple[pd.DataFrame, pd.DataFrame, str]:
     """Deterministically split real data into train and held-out test sets."""
+    if target_column not in real_df.columns:
+        raise ValueError(f"Target column '{target_column}' not found in real dataset")
+    if not 0 < test_size < 1:
+        raise ValueError("test_size must be between 0 and 1")
+    if task_type not in ("auto", "classification", "regression"):
+        raise ValueError("task_type must be auto, classification, or regression")
+
     clean = real_df.dropna(subset=[target_column]).reset_index(drop=True)
     if len(clean) < 10:
         raise ValueError("Real dataset must have at least 10 non-null target rows for utility evaluation")
 
     resolved_task = infer_task_type(clean[target_column]) if task_type == "auto" else task_type
 
+    test_rows = math.ceil(len(clean) * test_size)
+    train_rows = len(clean) - test_rows
+
     stratify_col = None
     if resolved_task == "classification":
         counts = clean[target_column].value_counts()
         if len(counts) < 2:
             raise ValueError("Classification target must contain at least 2 classes")
-        if int(counts.min()) >= 2 and int(len(clean) * test_size) >= len(counts):
+        if int(counts.min()) >= 2 and test_rows >= len(counts) and train_rows >= len(counts):
             stratify_col = clean[target_column]
 
     train_df, test_df = train_test_split(
