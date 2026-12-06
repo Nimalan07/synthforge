@@ -1,8 +1,15 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
+  --background: #f7f9fd;
+  --foreground: #172033;
+  --surface: #ffffff;
+  --muted: #64748b;
+  --border: #e5eaf3;
+  --brand: #5b5ce2;
+  --brand-strong: #494bd1;
+  --font-display: var(--font-geist-sans);
 }
 
 @theme inline {
@@ -12,15 +19,88 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+* {
+  border-color: var(--border);
+}
+
+html {
+  color-scheme: light;
+  scroll-behavior: smooth;
 }
 
 body {
-  background: var(--background);
+  min-height: 100vh;
   color: var(--foreground);
+  background:
+    radial-gradient(ellipse at 12% 0%, rgba(99, 102, 241, 0.075), transparent 34rem),
+    radial-gradient(ellipse at 92% 12%, rgba(14, 165, 233, 0.055), transparent 30rem),
+    var(--background);
   font-family: Arial, Helvetica, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  color: #312e81;
+  background: rgba(165, 180, 252, 0.45);
+}
+
+/*
+ * Theme bridge:
+ * Existing feature pages use slate utility classes from the original dark UI.
+ * Remap those surface/text utilities centrally so every route receives the
+ * light AstroWind-inspired theme without rewriting API-connected page logic.
+ */
+.bg-slate-950 { background-color: #f7f9fd !important; }
+.bg-slate-950\/80 { background-color: rgba(255, 255, 255, 0.88) !important; }
+.bg-slate-950\/60 { background-color: rgba(255, 255, 255, 0.78) !important; }
+.bg-slate-900,
+.bg-slate-900\/70,
+.bg-slate-900\/60 { background-color: #ffffff !important; }
+.bg-slate-800 { background-color: #f1f5f9 !important; }
+
+.border-slate-800,
+.border-slate-800\/80,
+.border-slate-700,
+.border-slate-600 { border-color: #e5eaf3 !important; }
+
+.text-white,
+.text-slate-100,
+.text-slate-200 { color: #172033 !important; }
+.text-slate-300 { color: #475569 !important; }
+.text-slate-400 { color: #64748b !important; }
+.text-slate-500 { color: #8290a5 !important; }
+
+.hover\:bg-slate-900:hover,
+.hover\:bg-slate-800:hover,
+.hover\:bg-slate-800\/40:hover { background-color: #f1f5f9 !important; }
+.hover\:text-white:hover { color: #172033 !important; }
+
+.rounded-xl.border,
+.rounded-2xl.border {
+  box-shadow: 0 10px 30px -22px rgba(30, 41, 59, 0.28);
+}
+
+input,
+select,
+textarea {
+  color: #172033;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #94a3b8;
+}
+
+:focus-visible {
+  outline: 3px solid rgba(99, 102, 241, 0.28);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  a,
+  button {
+    transition-property: color, background-color, border-color, box-shadow, transform;
+    transition-duration: 160ms;
+    transition-timing-function: ease-out;
+  }
 }
