@@ -15,14 +15,16 @@ flowchart LR
   Celery --> Storage
   API & Celery -->|Params & Metrics| MLflow["MLflow (:5000)"]
   API -->|LangGraph| Ollama["Local Ollama (qwen3.5:4b :11434)"]
-  API & Celery -->|/metrics| Prom["Prometheus (:9090)"] --> Grafana["Grafana (:3001)"]
+  Prom["Prometheus (:9090)"] -->|Scrapes /metrics| API
+  Prom -->|Scrapes /metrics| Celery
+  Grafana["Grafana (:3001)"] -->|Queries| Prom
 ```
 
 ---
 
 ## 2. Database Design (ERD)
 
-Managed via Alembic (`head: dafec81f593a`). Every resource resolves back to `Project.organization_id`.
+Managed via Alembic (`head: dafec81f593a`). Project-owned resources resolve their organization through `Project.organization_id`. Organization membership and other organization-level resources are authorized through their corresponding organization relationships.
 
 ```mermaid
 erDiagram
@@ -67,12 +69,12 @@ flowchart TD
 ## 4. AI Copilot Architecture
 
 - **Orchestration**: `backend/app/services/copilot/graph.py` compiles a LangGraph `StateGraph` (`retrieve_context -> route_intent -> [fidelity_agent | privacy_agent | utility_agent | recommendation_agent | generate_answer] -> END`).
-- **Security Boundaries**:
-  - Zero `ToolNode`, `bind_tools`, SQL execution, or filesystem tools.
-  - Pre-LLM authorization: `POST /api/v1/copilot/chat` enforces JWT + `OrganizationMember` before `llm.invoke()`.
+- **Implemented Security Controls (covered by `backend/tests/test_copilot_security.py` and `test_copilot_api.py`)**:
+  - Graph definition omits `ToolNode`, `bind_tools`, SQL execution, and filesystem tools.
+  - `POST /api/v1/copilot/chat` enforces JWT + `OrganizationMember` authorization prior to `invoke_copilot(...)`.
   - Missing evaluations return deterministic responses without invoking the LLM.
-  - Non-DP and unverified DP runs enforce `PRIVACY_BOUNDARY_CAVEAT`.
-  - Input capped at 2,000 chars with null-byte rejection; `<script>` / `<iframe>` tags stripped from LLM output.
+  - Non-DP and unverified DP runs append `PRIVACY_BOUNDARY_CAVEAT`.
+  - Input is capped at 2,000 chars with null-byte rejection; `<script>` / `<iframe>` tags are stripped from LLM output by `sanitize_copilot_output(...)`.
 
 ---
 
@@ -107,3 +109,18 @@ flowchart TD
 - **DP-VAE** (`dp_vae`) uses Opacus `1.6.0` DP-SGD (`PrivacyEngine`), per-sample gradient clipping, calibrated Gaussian noise, `DPDataLoader` sampling, and RDP accounting (`get_epsilon(delta)`).
 - `DPVAESynthesizer.fit()` rejects `delta >= 1 / N` (minimum sanity bound, not a universal sufficiency proof) and `DPTabularPreprocessor` rejects inverted `numerical_bounds` (`low >= high`) and missing `categorical_vocabularies`.
 - `dp_status` stays `"experimental"` when `secure_mode=False`, and API inputs cannot override `dp_status`, `achieved_epsilon`, or accountant metadata.
+
+---
+
+## 7. Utility Evaluation v3 (Repeated Holdout) Architecture
+
+- **ML Engine (`ml_engine/src/synthforge_engine/utility/`)**:
+  - **Preserved v2 core (`evaluator.py`, `metrics.py`, `preprocessing.py`, `schemas.py`)**: `evaluate_utility_dataframes(...)` and `evaluate_utility_files(...)` remain the single-split engine (fit `LabelEncoder` and feature preprocessors on training splits only; MAE-based regression ratio; `macro_f1` classification metric; sample-size reliability indicators).
+  - **v3 orchestrator (`repeated.py`)**: `RepeatedUtilityConfig` validates `n_splits` (`1–30`) and optional `seeds` (rejecting empty lists, duplicates, and count mismatches). `evaluate_utility_repeated_dataframes(...)` delegates each seed to the v2 evaluator, aggregates descriptive stats (`mean`, sample `std` with `ddof=1` requiring `>= 2` successful splits, `min`, `max`, `iqr`), computes positive-is-better paired differences (`tstr_macro_f1 - trtr_macro_f1` or `trtr_mae - tstr_mae` plus separate `r2_diff`), tracks `failed_splits` without zero-score substitution, and records `stability_label` heuristics and `statistical_limitations`.
+- **v2 Compatibility Path**: When `n_splits == 1` and `seeds is None`, both `repeated.py` and `backend/app/services/utility_service.py` route directly to `evaluate_utility_files(...)` / `evaluate_utility_dataframes(...)`, preserving the exact v2 response and MLflow metrics.
+- **Backend Schema & Persistence (`backend/app/schemas/utility.py`, `backend/app/services/utility_service.py`)**:
+  - `UtilityEvaluationRequest` adds optional `n_splits` (`default=1, ge=1, le=30`) and `seeds` with a Pydantic `model_validator`.
+  - Repeated runs persist mean `utility_score`, mean `tstr_to_trtr_ratio`, and the full `repeated_evaluation` payload inside the existing `UtilityEvaluationRun.results` JSON column (no Alembic migration required).
+- **Frontend Flow (`frontend/src/lib/types.ts`, `frontend/src/lib/api.ts`, `frontend/src/app/synthesis/page.tsx`, `frontend/src/app/utility/[id]/page.tsx`)**:
+  - `synthesis/page.tsx` defaults to `1` split (v2 path) and validates optional split counts (`1–30`) and comma-separated explicit seeds client-side before calling `api.runUtilityEvaluation`.
+  - `utility/[id]/page.tsx` renders both legacy v2 runs and optional `repeated_evaluation` summaries (`mean ± std`, heuristic stability badge, win/near-parity rates, paired differences, per-split table, failed splits, and statistical limitations).
