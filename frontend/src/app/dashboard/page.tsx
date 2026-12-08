@@ -17,6 +17,7 @@ import {
   Workflow,
 } from "lucide-react";
 
+import { useAuth } from "@/components/auth/auth-provider";
 import { DashboardLayout } from "@/components/layout/dashboard-layout";
 import { api } from "@/lib/api";
 import type {
@@ -133,6 +134,7 @@ function QuickAction({
 }
 
 export default function DashboardPage() {
+  const { user, loading: authLoading } = useAuth();
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [synthesisRuns, setSynthesisRuns] = useState<SynthesisRun[]>([]);
   const [evaluationRuns, setEvaluationRuns] = useState<EvaluationRun[]>([]);
@@ -140,6 +142,7 @@ export default function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (authLoading || !user) return;
     let active = true;
 
     async function load() {
@@ -194,7 +197,7 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authLoading, user]);
 
   const completedEvals = evaluationRuns.filter(
     (evaluation) =>

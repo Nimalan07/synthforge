@@ -33,8 +33,25 @@ export default function ExperimentsPage() {
   }, []);
 
   useEffect(() => {
-    loadExperiments();
-  }, [loadExperiments]);
+    let active = true;
+    api
+      .listMLflowExperiments(50)
+      .then((res) => {
+        if (!active) return;
+        setAvailable(res.available);
+        setExperimentName(res.experiment_name);
+        setRuns(res.runs);
+      })
+      .catch(() => {
+        if (active) setAvailable(false);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <DashboardLayout title="MLflow Experiments">

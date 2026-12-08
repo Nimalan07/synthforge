@@ -72,7 +72,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    refreshSession();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) {
+        return refreshSession();
+      }
+      return undefined;
+    });
+    return () => {
+      active = false;
+    };
   }, [refreshSession]);
 
   useEffect(() => {

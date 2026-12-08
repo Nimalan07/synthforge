@@ -22,6 +22,7 @@ function dpBadge(dpStatus: string): string {
 export default function DPStudioPage() {
   const { datasets } = useDatasets();
   const [selectedDatasetId, setSelectedDatasetId] = useState("");
+  const activeDatasetId = selectedDatasetId || datasets[0]?.id || "";
   const [versions, setVersions] = useState<DatasetVersion[]>([]);
   const [selectedVersion, setSelectedVersion] = useState(1);
 
@@ -48,20 +49,25 @@ export default function DPStudioPage() {
   }
 
   useEffect(() => {
-    void refreshRuns();
+    let active = true;
+    api
+      .listDPRuns()
+      .then((data) => {
+        if (active) setRuns(data);
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
-    if (!selectedDatasetId && datasets.length > 0) {
-      setSelectedDatasetId(datasets[0].id);
-    }
-  }, [datasets, selectedDatasetId]);
-
-  useEffect(() => {
-    if (!selectedDatasetId) return;
+    if (!activeDatasetId) return;
     let active = true;
     api
-      .listDatasetVersions(selectedDatasetId)
+      .listDatasetVersions(activeDatasetId)
       .then((vers) => {
         if (!active) return;
         setVersions(vers);
@@ -73,11 +79,11 @@ export default function DPStudioPage() {
     return () => {
       active = false;
     };
-  }, [selectedDatasetId]);
+  }, [activeDatasetId]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!selectedDatasetId) return;
+    if (!activeDatasetId) return;
     setSubmitting(true);
     setError(null);
 
@@ -91,7 +97,7 @@ export default function DPStudioPage() {
         string[]
       >;
 
-      await api.runDPSynthesis(selectedDatasetId, selectedVersion, {
+      await api.runDPSynthesis(activeDatasetId, selectedVersion, {
         num_rows: numRows,
         target_epsilon: targetEpsilon,
         delta,
@@ -135,7 +141,7 @@ export default function DPStudioPage() {
           <div>
             <label className="block text-xs text-slate-400">Dataset</label>
             <select
-              value={selectedDatasetId}
+              value={activeDatasetId}
               onChange={(e) => setSelectedDatasetId(e.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
             >
@@ -282,7 +288,7 @@ export default function DPStudioPage() {
 
           <button
             type="submit"
-            disabled={!selectedDatasetId || submitting}
+            disabled={!activeDatasetId || submitting}
             className="w-full rounded-lg bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
           >
             {submitting ? "Training DP-VAE..." : "Start DP-SGD Training"}

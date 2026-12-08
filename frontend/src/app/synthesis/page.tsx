@@ -17,6 +17,7 @@ export default function SynthesisPage() {
   const { algorithms, runs, loading, error, refresh } = useSynthesis();
 
   const [selectedDatasetId, setSelectedDatasetId] = useState("");
+  const activeDatasetId = selectedDatasetId || datasets[0]?.id || "";
   const [versions, setVersions] = useState<DatasetVersion[]>([]);
   const [selectedVersion, setSelectedVersion] = useState<number>(1);
   const [algorithm, setAlgorithm] = useState("gaussian_copula");
@@ -41,19 +42,10 @@ export default function SynthesisPage() {
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!selectedDatasetId && datasets.length > 0) {
-      setSelectedDatasetId(datasets[0].id);
-    }
-  }, [datasets, selectedDatasetId]);
-
-  useEffect(() => {
-    if (!selectedDatasetId) {
-      setVersions([]);
-      return;
-    }
+    if (!activeDatasetId) return;
     let active = true;
     api
-      .listDatasetVersions(selectedDatasetId)
+      .listDatasetVersions(activeDatasetId)
       .then((vers) => {
         if (!active) return;
         setVersions(vers);
@@ -65,11 +57,11 @@ export default function SynthesisPage() {
     return () => {
       active = false;
     };
-  }, [selectedDatasetId]);
+  }, [activeDatasetId]);
 
   async function handleGenerate(e: FormEvent) {
     e.preventDefault();
-    if (!selectedDatasetId) return;
+    if (!activeDatasetId) return;
     setSubmitting(true);
     setFormError(null);
     try {
@@ -88,7 +80,7 @@ export default function SynthesisPage() {
         baseParams.loss_factor = lossFactor;
         baseParams.enable_gpu = enableGpu;
       }
-      await api.runSynthesis(selectedDatasetId, selectedVersion, {
+      await api.runSynthesis(activeDatasetId, selectedVersion, {
         algorithm,
         num_rows: numRows,
         random_seed: randomSeed.trim() === "" ? null : Number(randomSeed),
@@ -227,8 +219,12 @@ export default function SynthesisPage() {
               </p>
             ) : (
               <select
-                value={selectedDatasetId}
-                onChange={(e) => setSelectedDatasetId(e.target.value)}
+                value={activeDatasetId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setSelectedDatasetId(nextId);
+                  if (!nextId) setVersions([]);
+                }}
                 className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
               >
                 {datasets.map((ds) => (
@@ -447,7 +443,7 @@ export default function SynthesisPage() {
 
           <button
             type="submit"
-            disabled={!selectedDatasetId || submitting}
+            disabled={!activeDatasetId || submitting}
             className="w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
           >
             {submitting

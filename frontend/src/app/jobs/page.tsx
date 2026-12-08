@@ -41,6 +41,7 @@ export default function BackgroundJobsPage() {
 
   // Synthesis job form
   const [synDatasetId, setSynDatasetId] = useState("");
+  const activeSynDatasetId = synDatasetId || datasets[0]?.id || "";
   const [versions, setVersions] = useState<DatasetVersion[]>([]);
   const [synVersion, setSynVersion] = useState(1);
   const [synAlgorithm, setSynAlgorithm] = useState("gaussian_copula");
@@ -71,39 +72,55 @@ export default function BackgroundJobsPage() {
   }, [typeFilter, statusFilter]);
 
   useEffect(() => {
-    loadJobs();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) {
+        return loadJobs();
+      }
+      return undefined;
+    });
+    return () => {
+      active = false;
+    };
   }, [loadJobs]);
 
-  // Load dataset versions & synthesis runs for submission forms
   useEffect(() => {
-    if (!synDatasetId && datasets.length > 0) {
-      setSynDatasetId(datasets[0].id);
-    }
-  }, [datasets, synDatasetId]);
-
-  useEffect(() => {
-    if (!synDatasetId) return;
+    if (!activeSynDatasetId) return;
+    let active = true;
     api
-      .listDatasetVersions(synDatasetId)
+      .listDatasetVersions(activeSynDatasetId)
       .then((vers) => {
+        if (!active) return;
         setVersions(vers);
         if (vers.length > 0) setSynVersion(vers[vers.length - 1].version_number);
       })
-      .catch(() => setVersions([]));
-  }, [synDatasetId]);
+      .catch(() => {
+        if (active) setVersions([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeSynDatasetId]);
 
   useEffect(() => {
+    let active = true;
     api
       .listAllSynthesisRuns()
       .then((runs) => {
+        if (!active) return;
         const succeeded = runs.filter((r) => r.status === "succeeded");
         setSynthesisRuns(succeeded);
-        if (succeeded.length > 0 && !evalSynRunId) {
-          setEvalSynRunId(succeeded[0].id);
+        if (succeeded.length > 0) {
+          setEvalSynRunId((prev) => prev || succeeded[0].id);
         }
       })
-      .catch(() => setSynthesisRuns([]));
-  }, [evalSynRunId]);
+      .catch(() => {
+        if (active) setSynthesisRuns([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const hasActiveJobs = useMemo(
     () => jobs.some((j) => j.status === "queued" || j.status === "running"),
@@ -141,12 +158,12 @@ export default function BackgroundJobsPage() {
 
   async function handleSubmitSynthesis(e: React.FormEvent) {
     e.preventDefault();
-    if (!synDatasetId) return;
+    if (!activeSynDatasetId) return;
     setSubmittingSyn(true);
     setError(null);
     try {
       const res = await api.submitSynthesisJob({
-        dataset_id: synDatasetId,
+        dataset_id: activeSynDatasetId,
         version_number: synVersion,
         algorithm: synAlgorithm,
         num_rows: synRows,
@@ -246,7 +263,7 @@ export default function BackgroundJobsPage() {
               <div>
                 <label className="mb-1 block text-xs text-slate-400">Dataset</label>
                 <select
-                  value={synDatasetId}
+                  value={activeSynDatasetId}
                   onChange={(e) => setSynDatasetId(e.target.value)}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
                 >
@@ -297,7 +314,7 @@ export default function BackgroundJobsPage() {
             </div>
             <button
               type="submit"
-              disabled={submittingSyn || !synDatasetId}
+              disabled={submittingSyn || !activeSynDatasetId}
               className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
             >
               {submittingSyn ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}

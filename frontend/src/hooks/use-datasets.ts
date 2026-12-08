@@ -45,8 +45,43 @@ export function useDatasets() {
   }, [selectedProjectId]);
 
   useEffect(() => {
-    void loadWorkspace();
-  }, [loadWorkspace]);
+    let active = true;
+    async function loadInitial() {
+      try {
+        const orgs = await api.listOrganizations();
+        if (!active) return;
+        setOrganizations(orgs);
+        const allProjects: Project[] = [];
+        for (const org of orgs) {
+          const orgProjects = await api.listProjects(org.id);
+          allProjects.push(...orgProjects);
+        }
+        if (!active) return;
+        setProjects(allProjects);
+
+        const targetProjectId = allProjects[0]?.id || "";
+        setSelectedProjectId(targetProjectId);
+
+        if (targetProjectId) {
+          const ds = await api.listDatasets(targetProjectId);
+          if (active) setDatasets(ds);
+        } else {
+          setDatasets([]);
+        }
+        if (active) setError(null);
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : "Failed to load datasets");
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void loadInitial();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const selectProject = useCallback(async (projectId: string) => {
     setSelectedProjectId(projectId);

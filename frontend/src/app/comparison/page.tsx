@@ -35,6 +35,7 @@ function algoColor(algorithm: string): string {
 export default function ComparisonPage() {
   const { datasets } = useDatasets();
   const [selectedDatasetId, setSelectedDatasetId] = useState("");
+  const activeDatasetId = selectedDatasetId || datasets[0]?.id || "";
   const [versions, setVersions] = useState<DatasetVersion[]>([]);
   const [selectedVersion, setSelectedVersion] = useState<number>(1);
   const [privacyAxis, setPrivacyAxis] = useState("mia_roc_auc");
@@ -46,16 +47,10 @@ export default function ComparisonPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!selectedDatasetId && datasets.length > 0) {
-      setSelectedDatasetId(datasets[0].id);
-    }
-  }, [datasets, selectedDatasetId]);
-
-  useEffect(() => {
-    if (!selectedDatasetId) return;
+    if (!activeDatasetId) return;
     let active = true;
     api
-      .listDatasetVersions(selectedDatasetId)
+      .listDatasetVersions(activeDatasetId)
       .then((vers) => {
         if (!active) return;
         setVersions(vers);
@@ -67,20 +62,23 @@ export default function ComparisonPage() {
     return () => {
       active = false;
     };
-  }, [selectedDatasetId]);
+  }, [activeDatasetId]);
 
   useEffect(() => {
-    if (!selectedDatasetId || !selectedVersion) return;
+    if (!activeDatasetId || !selectedVersion) return;
     let active = true;
-    setLoading(true);
-    setError(null);
-    api
-      .compareExperiments(selectedDatasetId, selectedVersion, {
-        privacy_axis: privacyAxis,
-        algorithm: algorithmFilter || undefined,
+    void Promise.resolve()
+      .then(() => {
+        if (!active) return null;
+        setLoading(true);
+        setError(null);
+        return api.compareExperiments(activeDatasetId, selectedVersion, {
+          privacy_axis: privacyAxis,
+          algorithm: algorithmFilter || undefined,
+        });
       })
       .then((res) => {
-        if (active) {
+        if (active && res) {
           setComparison(res);
           setHovered(null);
         }
@@ -95,7 +93,7 @@ export default function ComparisonPage() {
     return () => {
       active = false;
     };
-  }, [selectedDatasetId, selectedVersion, privacyAxis, algorithmFilter]);
+  }, [activeDatasetId, selectedVersion, privacyAxis, algorithmFilter]);
 
   const plotPoints = useMemo(() => {
     if (!comparison) return [];
@@ -133,7 +131,7 @@ export default function ComparisonPage() {
         <div>
           <label className="block text-xs text-slate-400">Dataset</label>
           <select
-            value={selectedDatasetId}
+            value={activeDatasetId}
             onChange={(e) => setSelectedDatasetId(e.target.value)}
             className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
           >

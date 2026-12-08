@@ -28,8 +28,31 @@ export function useSynthesis() {
   }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    let active = true;
+    async function loadInitial() {
+      try {
+        const [algos, allRuns] = await Promise.all([
+          api.listAlgorithms(),
+          api.listAllSynthesisRuns(),
+        ]);
+        if (active) {
+          setAlgorithms(algos);
+          setRuns(allRuns);
+          setError(null);
+        }
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : "Failed to load synthesis data");
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void loadInitial();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return { algorithms, runs, loading, error, refresh };
 }

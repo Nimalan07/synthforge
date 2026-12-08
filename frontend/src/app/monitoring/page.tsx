@@ -46,8 +46,26 @@ export default function MonitoringPage() {
   }, []);
 
   useEffect(() => {
-    loadStatus();
-  }, [loadStatus]);
+    let active = true;
+    api
+      .getMLOpsStatus()
+      .then((data) => {
+        if (!active) return;
+        setStatus(data);
+        setError(null);
+      })
+      .catch((err) => {
+        if (active) {
+          setError(err instanceof Error ? err.message : "Failed to fetch MLOps status");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <DashboardLayout title="Platform Monitoring">

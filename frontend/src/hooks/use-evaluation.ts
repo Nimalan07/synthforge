@@ -29,8 +29,35 @@ export function useEvaluation(evaluationId?: string) {
   }, [evaluationId]);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    let active = true;
+    async function loadInitial() {
+      try {
+        if (evaluationId) {
+          const data = await api.getEvaluationRun(evaluationId);
+          if (active) {
+            setEvaluation(data);
+            setError(null);
+          }
+        } else {
+          const list = await api.listAllEvaluationRuns();
+          if (active) {
+            setEvaluations(list);
+            setError(null);
+          }
+        }
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : "Failed to load evaluation");
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void loadInitial();
+    return () => {
+      active = false;
+    };
+  }, [evaluationId]);
 
   return { evaluation, evaluations, loading, error, refresh };
 }

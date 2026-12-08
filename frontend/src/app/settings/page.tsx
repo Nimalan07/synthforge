@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { DashboardLayout } from "@/components/layout/dashboard-layout";
 import { api } from "@/lib/api";
 import type { Organization, Project, User } from "@/lib/types";
@@ -19,7 +19,7 @@ export default function SettingsPage() {
   const [projectName, setProjectName] = useState("");
   const [projectOrgId, setProjectOrgId] = useState("");
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     setError(null);
     try {
       const [u, o] = await Promise.all([
@@ -28,8 +28,8 @@ export default function SettingsPage() {
       ]);
       setUsers(u);
       setOrgs(o);
-      if (u.length > 0 && !ownerUserId) setOwnerUserId(u[0].id);
-      if (o.length > 0 && !projectOrgId) setProjectOrgId(o[0].id);
+      if (u.length > 0) setOwnerUserId((prev) => prev || u[0].id);
+      if (o.length > 0) setProjectOrgId((prev) => prev || o[0].id);
 
       const allProjs: Project[] = [];
       for (const org of o) {
@@ -40,12 +40,20 @@ export default function SettingsPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load workspace");
     }
-  }
+  }, []);
 
   useEffect(() => {
-    void refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) {
+        return refresh();
+      }
+      return undefined;
+    });
+    return () => {
+      active = false;
+    };
+  }, [refresh]);
 
   async function handleCreateUser(e: FormEvent) {
     e.preventDefault();
