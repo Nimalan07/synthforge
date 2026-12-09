@@ -289,28 +289,65 @@ export const api = {
   getDPDownloadUrl: (runId: string) => `${API_BASE_URL}/dp-runs/${runId}/download`,
 
   // Background Jobs
-  submitSynthesisJob: (payload: {
-    dataset_id: string;
-    version_number: number;
-    organization_id?: string;
-    algorithm: string;
-    num_rows: number;
-    random_seed?: number | null;
-    parameters?: Record<string, unknown>;
-    output_format?: "parquet" | "csv";
-  }) =>
+  submitSynthesisJob: (
+    payload: {
+      dataset_id: string;
+      version_number: number;
+      organization_id?: string;
+      algorithm: string;
+      num_rows: number;
+      random_seed?: number | null;
+      parameters?: Record<string, unknown>;
+      output_format?: "parquet" | "csv";
+    },
+    idempotencyKey?: string | null
+  ) =>
     request<JobSubmitResponse>("/jobs/synthesis", {
       method: "POST",
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
       body: JSON.stringify(payload),
     }),
-  submitEvaluationJob: (payload: {
-    synthesis_run_id: string;
-    evaluation_type: "fidelity" | "utility" | "privacy";
-    organization_id?: string;
-    configuration?: Record<string, unknown>;
-  }) =>
+  submitDPSynthesisJob: (
+    payload: {
+      dataset_id: string;
+      version_number: number;
+      organization_id?: string;
+      num_rows: number;
+      target_epsilon: number;
+      delta: number;
+      max_grad_norm: number;
+      epochs: number;
+      batch_size: number;
+      learning_rate?: number;
+      latent_dim?: number;
+      random_seed?: number;
+      secure_mode?: boolean;
+      numerical_bounds: Record<string, [number, number]>;
+      categorical_vocabularies: Record<string, string[]>;
+      exclude_identifiers?: boolean;
+      output_format: "parquet" | "csv";
+      max_cumulative_epsilon?: number | null;
+      idempotency_key?: string | null;
+    },
+    idempotencyKey?: string | null
+  ) =>
+    request<JobSubmitResponse>("/jobs/dp-synthesis", {
+      method: "POST",
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+      body: JSON.stringify(payload),
+    }),
+  submitEvaluationJob: (
+    payload: {
+      synthesis_run_id: string;
+      evaluation_type: "fidelity" | "utility" | "privacy";
+      organization_id?: string;
+      configuration?: Record<string, unknown>;
+    },
+    idempotencyKey?: string | null
+  ) =>
     request<JobSubmitResponse>("/jobs/evaluation", {
       method: "POST",
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
       body: JSON.stringify(payload),
     }),
   listJobs: (params?: {

@@ -1,11 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, Download, Lock, ShieldAlert } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { AlertTriangle, Download, ExternalLink, Lock, ShieldAlert } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/dashboard-layout";
 import { useDatasets } from "@/hooks/use-datasets";
 import { api } from "@/lib/api";
+import {
+  formatJobStage,
+  getJobProgressDisplay,
+  isActiveJobStatus,
+} from "@/lib/job-helpers";
 import type {
+  BackgroundJob,
   DPDatasetVersionBudget,
   DPSynthesisRun,
   DatasetVersion,
@@ -48,6 +55,7 @@ export default function DPStudioPage() {
   const [numRows, setNumRows] = useState(100);
   const [targetEpsilon, setTargetEpsilon] = useState(5.0);
   const [maxCumulativeEpsilon, setMaxCumulativeEpsilon] = useState("");
+  const [idempotencyKey, setIdempotencyKey] = useState("");
   const [delta, setDelta] = useState(1e-5);
   const [maxGradNorm, setMaxGradNorm] = useState(1.0);
   const [epochs, setEpochs] = useState(20);
@@ -60,6 +68,8 @@ export default function DPStudioPage() {
   const [budget, setBudget] = useState<DPDatasetVersionBudget | null>(null);
   const [budgetLoading, setBudgetLoading] = useState(false);
   const [budgetError, setBudgetError] = useState<string | null>(null);
+  const [activeDpJob, setActiveDpJob] = useState<BackgroundJob | null>(null);
+  const dpPollInFlightRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -164,6 +174,36 @@ export default function DPStudioPage() {
     budget.cumulative_epsilon + budget.reserved_epsilon + targetEpsilon >
       parsedCap;
 
+  // Poll active async DP job only while queued/running; stop on completion/failure
+  const activeDpJobId = activeDpJob?.job_id ?? null;
+  const activeDpJobIsRunning =
+    activeDpJob !== null && isActiveJobStatus(activeDpJob.status);
+
+  useEffect(() => {
+    if (!activeDpJobId || !activeDpJobIsRunning) return;
+    let active = true;
+    const timer = setInterval(async () => {
+      if (dpPollInFlightRef.current || !active) return;
+      dpPollInFlightRef.current = true;
+      try {
+        const updated = await api.getJobStatus(activeDpJobId);
+        if (!active) return;
+        setActiveDpJob(updated);
+        if (!isActiveJobStatus(updated.status)) {
+          await Promise.all([refreshRuns(), refreshBudget()]);
+        }
+      } catch {
+        // ignore transient poll error without crashing page
+      } finally {
+        dpPollInFlightRef.current = false;
+      }
+    }, 2500);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [activeDpJobId, activeDpJobIsRunning, refreshRuns, refreshBudget]);
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!activeDatasetId) return;
@@ -179,22 +219,62 @@ export default function DPStudioPage() {
         string,
         string[]
       >;
+      const trimmedKey = idempotencyKey.trim() || null;
 
-      await api.runDPSynthesis(activeDatasetId, selectedVersion, {
-        num_rows: numRows,
-        target_epsilon: targetEpsilon,
-        delta,
-        max_grad_norm: maxGradNorm,
-        epochs,
-        batch_size: batchSize,
-        numerical_bounds,
-        categorical_vocabularies,
-        output_format: outputFormat,
-        ...(parsedCap !== null ? { max_cumulative_epsilon: parsedCap } : {}),
-      });
+      const submitRes = await api.submitDPSynthesisJob(
+        {
+          dataset_id: activeDatasetId,
+          version_number: selectedVersion,
+          num_rows: numRows,
+          target_epsilon: targetEpsilon,
+          delta,
+          max_grad_norm: maxGradNorm,
+          epochs,
+          batch_size: batchSize,
+          numerical_bounds,
+          categorical_vocabularies,
+          output_format: outputFormat,
+          ...(parsedCap !== null ? { max_cumulative_epsilon: parsedCap } : {}),
+        },
+        trimmedKey
+      );
+      try {
+        const initialJob = await api.getJobStatus(submitRes.job_id);
+        setActiveDpJob(initialJob);
+      } catch {
+        // Fallback summary from 202 response if immediate GET fails transiently
+        setActiveDpJob({
+          job_id: submitRes.job_id,
+          celery_task_id: submitRes.celery_task_id,
+          job_type: submitRes.job_type,
+          evaluation_type:
+            (submitRes.evaluation_type as BackgroundJob["evaluation_type"]) ?? null,
+          status: submitRes.status,
+          progress: 0,
+          current_stage: "queued",
+          retry_count: 0,
+          idempotency_key: trimmedKey,
+          result: null,
+          error_message: null,
+          user_id: null,
+          organization_id: null,
+          project_id: null,
+          dataset_id: activeDatasetId,
+          dataset_version_id: "",
+          synthesis_run_id: null,
+          dp_synthesis_run_id: submitRes.dp_synthesis_run_id ?? null,
+          evaluation_run_id: null,
+          utility_evaluation_run_id: null,
+          privacy_evaluation_run_id: null,
+          created_at: new Date().toISOString(),
+          started_at: null,
+          last_heartbeat_at: null,
+          completed_at: null,
+        });
+      }
       await Promise.all([refreshRuns(), refreshBudget()]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "DP synthesis failed");
+      setError(err instanceof Error ? err.message : "DP synthesis submission failed");
       await Promise.all([refreshRuns(), refreshBudget()]);
     } finally {
       setSubmitting(false);
@@ -384,6 +464,20 @@ export default function DPStudioPage() {
             />
           </div>
 
+          <div>
+            <label className="block text-[11px] text-slate-400">
+              Idempotency Key (optional)
+            </label>
+            <input
+              type="text"
+              maxLength={128}
+              value={idempotencyKey}
+              onChange={(e) => setIdempotencyKey(e.target.value)}
+              placeholder="Optional unique key to prevent duplicates"
+              className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-mono text-white"
+            />
+          </div>
+
           {projectedWouldExceedCap && (
             <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-[11px] text-rose-200 flex gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-rose-400" />
@@ -410,12 +504,85 @@ export default function DPStudioPage() {
             disabled={!activeDatasetId || submitting}
             className="w-full rounded-lg bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
           >
-            {submitting ? "Training DP-VAE..." : "Start DP-SGD Training"}
+            {submitting ? "Reserving Budget & Queueing..." : "Queue Async DP-VAE Training"}
           </button>
         </form>
 
-        {/* Right column: Cumulative Budget + DP Runs */}
+        {/* Right column: Live Async Job + Cumulative Budget + DP Runs */}
         <div className="space-y-6 lg:col-span-2">
+          {activeDpJob && (
+            <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">
+                    Async DP Training Job
+                  </h2>
+                  <p className="text-[11px] font-mono text-slate-400">
+                    Job: {activeDpJob.job_id}
+                    {activeDpJob.dp_synthesis_run_id
+                      ? ` · DP Run: ${activeDpJob.dp_synthesis_run_id}`
+                      : ""}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 text-[10px] uppercase ${statusBadgeClass(
+                      activeDpJob.status
+                    )}`}
+                  >
+                    {activeDpJob.status}
+                  </span>
+                  <Link
+                    href={`/jobs?jobId=${activeDpJob.job_id}`}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-100 hover:bg-slate-700"
+                  >
+                    <span>View in Jobs</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </Link>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-xs text-slate-300">
+                <span>
+                  Stage:{" "}
+                  <strong className="text-white">
+                    {formatJobStage(activeDpJob.current_stage)}
+                  </strong>
+                </span>
+                <span className="font-mono">
+                  {getJobProgressDisplay(activeDpJob).label}
+                </span>
+              </div>
+
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                {getJobProgressDisplay(activeDpJob).indeterminate ? (
+                  <div className="h-full w-1/3 animate-pulse rounded-full bg-amber-400" />
+                ) : (
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      activeDpJob.status === "failed"
+                        ? "bg-rose-500"
+                        : activeDpJob.status === "completed"
+                          ? "bg-emerald-500"
+                          : "bg-amber-400"
+                    }`}
+                    style={{
+                      width: `${getJobProgressDisplay(activeDpJob).percentage ?? 0}%`,
+                    }}
+                  />
+                )}
+              </div>
+
+              {activeDpJob.error_message && (
+                <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-200 space-y-1">
+                  <div>{activeDpJob.error_message}</div>
+                  <div className="text-[11px] text-rose-300/90">
+                    Check Cumulative Privacy Budget below: failed runs that already saved an artifact retain privacy expenditure.
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
           <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -614,7 +781,13 @@ export default function DPStudioPage() {
                     </ul>
                   )}
 
-                  {r.status === "succeeded" && (
+                  {r.error_message && (
+                    <div className="rounded border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300">
+                      {r.error_message}
+                    </div>
+                  )}
+
+                  {r.status === "succeeded" && Boolean(r.artifact_format) && (
                     <a
                       href={api.getDPDownloadUrl(r.id)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700"

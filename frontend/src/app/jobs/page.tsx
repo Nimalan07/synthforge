@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
   Clock,
   Cpu,
+  ExternalLink,
   Loader2,
   Play,
   RefreshCw,
@@ -13,7 +15,16 @@ import {
 import { DashboardLayout } from "@/components/layout/dashboard-layout";
 import { useDatasets } from "@/hooks/use-datasets";
 import { api } from "@/lib/api";
+import {
+  formatJobStage,
+  getJobProgressDisplay,
+  isActiveJobStatus,
+  resolveJobNavigationLinks,
+} from "@/lib/job-helpers";
 import type { BackgroundJob, DatasetVersion, SynthesisRun } from "@/lib/types";
+import { formatDate } from "@/lib/utils";
+
+const JOB_POLL_INTERVAL_MS = 2500;
 
 function statusBadgeClass(status: string): string {
   switch (status) {
@@ -38,6 +49,20 @@ export default function BackgroundJobsPage() {
   const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const pollInFlightRef = useRef(false);
+  const selectedJobIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    selectedJobIdRef.current = selectedJob?.job_id ?? null;
+  }, [selectedJob]);
+
+  const datasetNamesById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const d of datasets) {
+      map.set(d.id, d.name);
+    }
+    return map;
+  }, [datasets]);
 
   // Synthesis job form
   const [synDatasetId, setSynDatasetId] = useState("");
@@ -56,6 +81,8 @@ export default function BackgroundJobsPage() {
   const [submittingEval, setSubmittingEval] = useState(false);
 
   const loadJobs = useCallback(async () => {
+    if (pollInFlightRef.current) return;
+    pollInFlightRef.current = true;
     try {
       const data = await api.listJobs({
         job_type: typeFilter || undefined,
@@ -64,9 +91,29 @@ export default function BackgroundJobsPage() {
       });
       setJobs(data);
       setError(null);
+
+      const targetId =
+        selectedJobIdRef.current ||
+        (typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("jobId")
+          : null);
+      if (targetId) {
+        const matched = data.find((j) => j.job_id === targetId);
+        if (matched) {
+          setSelectedJob(matched);
+        } else if (selectedJobIdRef.current === targetId) {
+          try {
+            const detail = await api.getJobStatus(targetId);
+            setSelectedJob(detail);
+          } catch {
+            // ignore transient detail fetch error
+          }
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load background jobs");
     } finally {
+      pollInFlightRef.current = false;
       setLoading(false);
     }
   }, [typeFilter, statusFilter]);
@@ -123,29 +170,26 @@ export default function BackgroundJobsPage() {
   }, []);
 
   const hasActiveJobs = useMemo(
-    () => jobs.some((j) => j.status === "queued" || j.status === "running"),
-    [jobs]
+    () =>
+      jobs.some((j) => isActiveJobStatus(j.status)) ||
+      (selectedJob !== null && isActiveJobStatus(selectedJob.status)),
+    [jobs, selectedJob]
   );
 
-  // Poll every 2.5s while any job is queued or running
+  // Poll at fixed interval only while any job is active, preventing overlapping requests
   useEffect(() => {
     if (!hasActiveJobs) return;
-    const timer = setInterval(async () => {
-      await loadJobs();
-      if (
-        selectedJob &&
-        (selectedJob.status === "queued" || selectedJob.status === "running")
-      ) {
-        try {
-          const updated = await api.getJobStatus(selectedJob.job_id);
-          setSelectedJob(updated);
-        } catch {
-          // ignore transient poll error
-        }
+    let mounted = true;
+    const timer = setInterval(() => {
+      if (mounted) {
+        void loadJobs();
       }
-    }, 2500);
-    return () => clearInterval(timer);
-  }, [hasActiveJobs, loadJobs, selectedJob]);
+    }, JOB_POLL_INTERVAL_MS);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
+  }, [hasActiveJobs, loadJobs]);
 
   const counts = useMemo(() => {
     return {
@@ -224,8 +268,15 @@ export default function BackgroundJobsPage() {
         </div>
 
         {error && (
-          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
-            {error}
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => void loadJobs()}
+              className="rounded border border-rose-400/40 px-2.5 py-1 text-xs font-medium text-rose-200 hover:bg-rose-500/20"
+            >
+              Retry
+            </button>
           </div>
         )}
 
@@ -391,15 +442,18 @@ export default function BackgroundJobsPage() {
               <h2 className="text-sm font-semibold text-white">Job Queue</h2>
               <div className="flex gap-2">
                 <select
+                  aria-label="Filter by job type"
                   value={typeFilter}
                   onChange={(e) => setTypeFilter(e.target.value)}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
                 >
                   <option value="">All Types</option>
                   <option value="synthesis">Synthesis</option>
+                  <option value="dp_synthesis">DP Synthesis</option>
                   <option value="evaluation">Evaluation</option>
                 </select>
                 <select
+                  aria-label="Filter by job status"
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
@@ -414,48 +468,91 @@ export default function BackgroundJobsPage() {
             </div>
 
             {loading ? (
-              <div className="py-8 text-center text-sm text-slate-400">Loading jobs...</div>
+              <div className="space-y-2 py-4">
+                <div className="h-14 animate-pulse rounded-lg bg-slate-800/60" />
+                <div className="h-14 animate-pulse rounded-lg bg-slate-800/40" />
+              </div>
             ) : jobs.length === 0 ? (
               <div className="py-8 text-center text-sm text-slate-400">
                 No background jobs found. Submit a synthesis or evaluation job above.
               </div>
             ) : (
               <div className="space-y-2">
-                {jobs.map((job) => (
-                  <button
-                    key={job.job_id}
-                    onClick={() => setSelectedJob(job)}
-                    className={`flex w-full items-center justify-between rounded-lg border px-4 py-3 text-left transition-colors ${
-                      selectedJob?.job_id === job.job_id
-                        ? "border-emerald-500/40 bg-emerald-500/10"
-                        : "border-slate-800 bg-slate-950/60 hover:border-slate-700"
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center gap-2 text-sm font-medium text-white">
-                        <span className="capitalize">
-                          {job.job_type}
-                          {job.evaluation_type ? ` (${job.evaluation_type})` : ""}
-                        </span>
-                        <span className="text-xs text-slate-500">· {job.job_id.slice(0, 8)}</span>
-                      </div>
-                      <div className="mt-0.5 text-xs text-slate-400">
-                        Created {new Date(job.created_at).toLocaleString()}
-                      </div>
-                    </div>
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium capitalize ${statusBadgeClass(
-                        job.status
-                      )}`}
+                {jobs.map((job) => {
+                  const prog = getJobProgressDisplay(job);
+                  const dsName =
+                    datasetNamesById.get(job.dataset_id) ||
+                    `${job.dataset_id.slice(0, 8)}…`;
+                  return (
+                    <button
+                      key={job.job_id}
+                      type="button"
+                      onClick={() => setSelectedJob(job)}
+                      className={`w-full rounded-lg border px-4 py-3 text-left transition-colors ${
+                        selectedJob?.job_id === job.job_id
+                          ? "border-emerald-500/40 bg-emerald-500/10"
+                          : "border-slate-800 bg-slate-950/60 hover:border-slate-700"
+                      }`}
                     >
-                      {(job.status === "running" || job.status === "queued") && (
-                        <Clock className="h-3 w-3 animate-pulse" />
-                      )}
-                      {job.status === "failed" && <AlertCircle className="h-3 w-3" />}
-                      {job.status}
-                    </span>
-                  </button>
-                ))}
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-white">
+                            <span className="capitalize">
+                              {job.job_type.replace("_", " ")}
+                              {job.evaluation_type ? ` (${job.evaluation_type})` : ""}
+                            </span>
+                            <span className="font-mono text-xs text-slate-500">
+                              · {job.job_id.slice(0, 8)}
+                            </span>
+                            {job.retry_count > 0 && (
+                              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                                retries: {job.retry_count}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 text-xs text-slate-400">
+                            {dsName} · Stage: {formatJobStage(job.current_stage)} · Created{" "}
+                            {formatDate(job.created_at)}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="text-xs font-mono text-slate-300">
+                            {prog.label}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium capitalize ${statusBadgeClass(
+                              job.status
+                            )}`}
+                          >
+                            {isActiveJobStatus(job.status) && (
+                              <Clock className="h-3 w-3" />
+                            )}
+                            {job.status === "failed" && (
+                              <AlertCircle className="h-3 w-3" />
+                            )}
+                            {job.status}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                        {prog.indeterminate ? (
+                          <div className="h-full w-1/3 animate-pulse rounded-full bg-cyan-400" />
+                        ) : (
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              job.status === "failed"
+                                ? "bg-rose-500"
+                                : job.status === "completed"
+                                  ? "bg-emerald-500"
+                                  : "bg-cyan-400"
+                            }`}
+                            style={{ width: `${prog.percentage ?? 0}%` }}
+                          />
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -464,13 +561,15 @@ export default function BackgroundJobsPage() {
             <h2 className="text-sm font-semibold text-white">Job Details</h2>
             {!selectedJob ? (
               <p className="mt-3 text-xs text-slate-400">
-                Select a job from the queue to inspect its status, timestamps, and result summary.
+                Select a job from the queue to inspect its status, stage, timestamps, and result links.
               </p>
             ) : (
               <div className="mt-4 space-y-3 text-xs">
                 <div>
                   <span className="text-slate-400">Job ID:</span>
-                  <div className="mt-0.5 break-all font-mono text-slate-200">{selectedJob.job_id}</div>
+                  <div className="mt-0.5 break-all font-mono text-slate-200">
+                    {selectedJob.job_id}
+                  </div>
                 </div>
                 <div>
                   <span className="text-slate-400">Celery Task ID:</span>
@@ -480,14 +579,71 @@ export default function BackgroundJobsPage() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Status:</span>
-                  <span className="font-medium capitalize text-white">{selectedJob.status}</span>
+                  <span className="font-medium capitalize text-white">
+                    {selectedJob.status}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Stage:</span>
+                  <span className="font-medium text-slate-200">
+                    {formatJobStage(selectedJob.current_stage)}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Progress:</span>
-                  <span className="text-slate-300">
-                    {selectedJob.progress !== null ? `${selectedJob.progress}%` : "N/A"}
+                  <span className="font-mono text-slate-200">
+                    {getJobProgressDisplay(selectedJob).label}
                   </span>
                 </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Retry Count:</span>
+                  <span className="font-mono text-slate-200">
+                    {selectedJob.retry_count}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Dataset:</span>
+                  <span className="text-slate-200">
+                    {datasetNamesById.get(selectedJob.dataset_id) ||
+                      selectedJob.dataset_id.slice(0, 8)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Created:</span>
+                  <span className="text-slate-300">
+                    {formatDate(selectedJob.created_at)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Started:</span>
+                  <span className="text-slate-300">
+                    {selectedJob.started_at ? formatDate(selectedJob.started_at) : "—"}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Completed:</span>
+                  <span className="text-slate-300">
+                    {selectedJob.completed_at
+                      ? formatDate(selectedJob.completed_at)
+                      : "—"}
+                  </span>
+                </div>
+                {(selectedJob.synthesis_run_id ||
+                  selectedJob.dp_synthesis_run_id ||
+                  selectedJob.evaluation_run_id ||
+                  selectedJob.utility_evaluation_run_id ||
+                  selectedJob.privacy_evaluation_run_id) && (
+                  <div>
+                    <span className="text-slate-400">Linked Run ID:</span>
+                    <div className="mt-0.5 break-all font-mono text-slate-200">
+                      {selectedJob.dp_synthesis_run_id ||
+                        selectedJob.synthesis_run_id ||
+                        selectedJob.evaluation_run_id ||
+                        selectedJob.utility_evaluation_run_id ||
+                        selectedJob.privacy_evaluation_run_id}
+                    </div>
+                  </div>
+                )}
                 {selectedJob.error_message && (
                   <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-rose-300">
                     {selectedJob.error_message}
@@ -501,6 +657,18 @@ export default function BackgroundJobsPage() {
                     </pre>
                   </div>
                 )}
+                <div className="flex flex-wrap gap-2 pt-2">
+                  {resolveJobNavigationLinks(selectedJob).map((link) => (
+                    <Link
+                      key={link.href + link.label}
+                      href={link.href}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-medium text-slate-100 hover:bg-slate-700"
+                    >
+                      <span>{link.label}</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </Link>
+                  ))}
+                </div>
               </div>
             )}
           </div>

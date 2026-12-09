@@ -523,21 +523,28 @@ export interface DPDatasetVersionBudget {
 export interface BackgroundJob {
   job_id: string;
   celery_task_id: string | null;
-  job_type: "synthesis" | "evaluation" | string;
+  job_type: "synthesis" | "dp_synthesis" | "evaluation" | string;
   evaluation_type: "fidelity" | "utility" | "privacy" | null;
   status: "queued" | "running" | "completed" | "failed" | string;
   progress: number | null;
+  current_stage: string | null;
+  retry_count: number;
+  idempotency_key: string | null;
   result: Record<string, unknown> | null;
   error_message: string | null;
+  user_id: string | null;
   organization_id: string | null;
+  project_id: string | null;
   dataset_id: string;
   dataset_version_id: string;
   synthesis_run_id: string | null;
+  dp_synthesis_run_id: string | null;
   evaluation_run_id: string | null;
   utility_evaluation_run_id: string | null;
   privacy_evaluation_run_id: string | null;
   created_at: string;
   started_at: string | null;
+  last_heartbeat_at: string | null;
   completed_at: string | null;
 }
 
@@ -546,6 +553,7 @@ export interface JobSubmitResponse {
   celery_task_id: string | null;
   job_type: string;
   evaluation_type: string | null;
+  dp_synthesis_run_id?: string | null;
   status: string;
 }
 
