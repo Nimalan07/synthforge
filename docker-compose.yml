@@ -76,6 +76,116 @@ services:
     depends_on:
       - prometheus
 
+  worker-cpu:
+    image: python:3.13-slim
+    container_name: synthforge-worker-cpu
+    profiles: ["workers"]
+    working_dir: /app/backend
+    volumes:
+      - .:/app
+    environment:
+      DATABASE_URL: postgresql+psycopg://synthforge:${POSTGRES_PASSWORD:-synthforge_dev_only}@postgres:5432/synthforge_db
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      CELERY_METRICS_PORT: "9101"
+    command: >
+      celery -A app.workers.celery_app:celery_app worker
+      --loglevel=INFO --pool=${CELERY_WORKER_POOL:-prefork}
+      --concurrency=${CELERY_CPU_CONCURRENCY:-2} -Q cpu_synthesis
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker-isolated:
+    image: python:3.13-slim
+    container_name: synthforge-worker-isolated
+    profiles: ["workers"]
+    working_dir: /app/backend
+    volumes:
+      - .:/app
+    environment:
+      DATABASE_URL: postgresql+psycopg://synthforge:${POSTGRES_PASSWORD:-synthforge_dev_only}@postgres:5432/synthforge_db
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      CELERY_METRICS_PORT: "9102"
+    command: >
+      celery -A app.workers.celery_app:celery_app worker
+      --loglevel=INFO --pool=${CELERY_WORKER_POOL:-solo}
+      --concurrency=${CELERY_ISOLATED_CONCURRENCY:-1} -Q isolated_training
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker-eval:
+    image: python:3.13-slim
+    container_name: synthforge-worker-eval
+    profiles: ["workers"]
+    working_dir: /app/backend
+    volumes:
+      - .:/app
+    environment:
+      DATABASE_URL: postgresql+psycopg://synthforge:${POSTGRES_PASSWORD:-synthforge_dev_only}@postgres:5432/synthforge_db
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      CELERY_METRICS_PORT: "9103"
+    command: >
+      celery -A app.workers.celery_app:celery_app worker
+      --loglevel=INFO --pool=${CELERY_WORKER_POOL:-prefork}
+      --concurrency=${CELERY_EVAL_CONCURRENCY:-2} -Q evaluation
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker-maintenance:
+    image: python:3.13-slim
+    container_name: synthforge-worker-maintenance
+    profiles: ["workers"]
+    working_dir: /app/backend
+    volumes:
+      - .:/app
+    environment:
+      DATABASE_URL: postgresql+psycopg://synthforge:${POSTGRES_PASSWORD:-synthforge_dev_only}@postgres:5432/synthforge_db
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      CELERY_METRICS_PORT: "9104"
+    command: >
+      celery -A app.workers.celery_app:celery_app worker
+      --loglevel=INFO --pool=solo --concurrency=1 -Q maintenance
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  celery-beat:
+    image: python:3.13-slim
+    container_name: synthforge-celery-beat
+    profiles: ["workers"]
+    working_dir: /app/backend
+    volumes:
+      - .:/app
+    environment:
+      DATABASE_URL: postgresql+psycopg://synthforge:${POSTGRES_PASSWORD:-synthforge_dev_only}@postgres:5432/synthforge_db
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+    command: celery -A app.workers.celery_app:celery_app beat --loglevel=INFO
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   redis_data:

@@ -12,7 +12,9 @@ celery_app = Celery(
     backend=settings.CELERY_RESULT_BACKEND,
     include=[
         "app.workers.tasks.synthesis_tasks",
+        "app.workers.tasks.dp_tasks",
         "app.workers.tasks.evaluation_tasks",
+        "app.workers.tasks.maintenance_tasks",
     ],
 )
 
@@ -26,10 +28,25 @@ celery_app.conf.update(
     task_acks_late=True,
     task_reject_on_worker_lost=True,
     worker_prefetch_multiplier=1,
-    broker_transport_options={"visibility_timeout": 3600},
+    worker_cancel_long_running_tasks_on_connection_loss=True,
+    task_soft_time_limit=settings.CELERY_TASK_SOFT_TIME_LIMIT,
+    task_time_limit=settings.CELERY_TASK_TIME_LIMIT,
+    result_expires=settings.CELERY_RESULT_EXPIRES,
+    broker_transport_options={
+        "visibility_timeout": settings.CELERY_BROKER_VISIBILITY_TIMEOUT
+    },
     task_routes={
-        "app.workers.tasks.synthesis_tasks.*": {"queue": "synthesis"},
+        "app.workers.tasks.synthesis_tasks.*": {"queue": "cpu_synthesis"},
+        "app.workers.tasks.dp_tasks.*": {"queue": "isolated_training"},
         "app.workers.tasks.evaluation_tasks.*": {"queue": "evaluation"},
+        "app.workers.tasks.maintenance_tasks.*": {"queue": "maintenance"},
+    },
+    beat_schedule={
+        "recover-stale-jobs-and-dp-reservations": {
+            "task": "app.workers.tasks.maintenance_tasks.recover_stale_state",
+            "schedule": float(settings.CELERY_MAINTENANCE_INTERVAL_SECONDS),
+            "options": {"queue": "maintenance"},
+        }
     },
 )
 

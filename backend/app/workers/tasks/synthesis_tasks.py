@@ -2,6 +2,9 @@ import time
 import uuid
 from datetime import datetime, timezone
 
+from celery.exceptions import SoftTimeLimitExceeded
+
+from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.metrics import (
     ACTIVE_JOBS,
@@ -13,7 +16,14 @@ from app.models import BackgroundJob, DatasetVersion
 from app.schemas.synthesis import SynthesisRequestPayload
 from app.services.synthesis_service import run_synthesis_for_version
 from app.workers.celery_app import celery_app
-from app.workers.tasks._helpers import claim_queued_job, mark_job_failed
+from app.workers.tasks._helpers import (
+    claim_queued_job,
+    compute_retry_countdown,
+    is_transient_retryable_error,
+    mark_job_failed,
+    prepare_job_for_retry,
+    update_job_progress,
+)
 
 
 @celery_app.task(
@@ -31,7 +41,7 @@ def test_task(self, value: int):
 @celery_app.task(
     bind=True,
     name="app.workers.tasks.synthesis_tasks.run_synthesis_job",
-    max_retries=2,
+    max_retries=settings.CELERY_MAX_RETRIES,
 )
 def run_synthesis_job(self, job_id: str) -> dict:
     parsed_id = uuid.UUID(job_id)
@@ -51,11 +61,17 @@ def run_synthesis_job(self, job_id: str) -> dict:
                 "skipped": "duplicate_synthesis_run",
             }
 
+        retries = int(getattr(self.request, "retries", 0) or 0)
         redelivered = bool(
-            getattr(self.request, "retries", 0) > 0
+            retries > 0
             or (getattr(self.request, "delivery_info", None) or {}).get("redelivered")
         )
-        job = claim_queued_job(db, parsed_id, allow_redelivered_recovery=redelivered)
+        job = claim_queued_job(
+            db,
+            parsed_id,
+            allow_redelivered_recovery=redelivered,
+            retry_count=retries,
+        )
         if job is None:
             return {"job_id": job_id, "status": "skipped_duplicate"}
 
@@ -63,10 +79,14 @@ def run_synthesis_job(self, job_id: str) -> dict:
         ACTIVE_JOBS.labels(job_type="synthesis").inc()
         start = time.perf_counter()
         try:
+            if job.progress < 10:
+                update_job_progress(db, parsed_id, 10, "loading_dataset")
             version = db.get(DatasetVersion, job.dataset_version_id)
             if version is None or version.dataset_id != job.dataset_id:
                 raise ValueError("Dataset version not found for background job")
 
+            if job.progress < 25:
+                update_job_progress(db, parsed_id, 25, "training")
             payload = SynthesisRequestPayload(**(job.configuration or {}))
             syn_run = run_synthesis_for_version(
                 dataset_id=job.dataset_id,
@@ -75,8 +95,12 @@ def run_synthesis_job(self, job_id: str) -> dict:
                 db=db,
             )
 
+            if job.progress < 90:
+                update_job_progress(db, parsed_id, 90, "logging_metrics")
             job.synthesis_run_id = syn_run.id
             job.status = "completed"
+            job.progress = 100
+            job.current_stage = "completed"
             job.completed_at = datetime.now(timezone.utc)
             job.result_summary = {
                 "synthesis_run_id": str(syn_run.id),
@@ -93,7 +117,37 @@ def run_synthesis_job(self, job_id: str) -> dict:
                 job_type="synthesis", algorithm=algorithm, status="completed"
             ).observe(elapsed)
             return job.result_summary
+        except SoftTimeLimitExceeded as exc:
+            elapsed = time.perf_counter() - start
+            JOBS_TOTAL.labels(
+                job_type="synthesis", algorithm=algorithm, status="failed"
+            ).inc()
+            JOB_DURATION_SECONDS.labels(
+                job_type="synthesis", algorithm=algorithm, status="failed"
+            ).observe(elapsed)
+            JOB_FAILURES_TOTAL.labels(
+                job_type="synthesis", algorithm=algorithm
+            ).inc()
+            mark_job_failed(
+                db, parsed_id, RuntimeError("Task exceeded soft time limit")
+            )
+            raise
         except Exception as exc:
+            current_job = db.get(BackgroundJob, parsed_id)
+            has_released_run = (
+                current_job is not None and current_job.synthesis_run_id is not None
+            )
+            if (
+                not has_released_run
+                and is_transient_retryable_error(exc)
+                and retries < self.max_retries
+            ):
+                prepare_job_for_retry(db, parsed_id, exc, retries + 1)
+                raise self.retry(
+                    exc=exc,
+                    countdown=compute_retry_countdown(retries),
+                )
+
             elapsed = time.perf_counter() - start
             JOBS_TOTAL.labels(
                 job_type="synthesis", algorithm=algorithm, status="failed"

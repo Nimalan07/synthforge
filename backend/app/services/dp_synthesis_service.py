@@ -1,16 +1,17 @@
 import tempfile
 import uuid
-from datetime import datetime, timezone
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import opacus
 from fastapi import HTTPException
 from opacus.accountants import RDPAccountant
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 from synthforge_engine.differential_privacy import DPConfig, run_dp_synthesis_file
 
-from app.models import DPSynthesisRun, DatasetVersion
+from app.models import BackgroundJob, DPSynthesisRun, DatasetVersion
 from app.schemas.dp_synthesis import (
     DPDatasetVersionBudgetRead,
     DPSynthesisRequestPayload,
@@ -22,6 +23,41 @@ from app.services.mlflow_tracking import (
 from app.storage.local import LocalStorage
 
 storage = LocalStorage()
+
+
+class DPExecutionAlreadyOwnedError(RuntimeError):
+    """Raised when another worker already holds the PostgreSQL execution lock for a DPSynthesisRun."""
+
+
+def _dp_run_lock_key(run_id: uuid.UUID) -> int:
+    return int.from_bytes(run_id.bytes[:8], "big", signed=True)
+
+
+@contextmanager
+def _acquire_dp_run_execution_lock(run_id: uuid.UUID, db: Session):
+    """Acquire a non-transactional PostgreSQL session-level advisory lock for a DPSynthesisRun."""
+    bind = db.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        yield True
+        return
+
+    lock_key = _dp_run_lock_key(run_id)
+    conn = bind.connect().execution_options(isolation_level="AUTOCOMMIT")
+    acquired = False
+    try:
+        acquired = bool(
+            conn.execute(
+                text("SELECT pg_try_advisory_lock(:k)"), {"k": lock_key}
+            ).scalar()
+        )
+        yield acquired
+    finally:
+        if acquired:
+            try:
+                conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": lock_key})
+            except Exception:
+                pass
+        conn.close()
 
 
 def _is_released_run(run: DPSynthesisRun) -> bool:
@@ -277,26 +313,9 @@ def get_dataset_version_dp_budget(
     return compute_dataset_version_dp_budget(dataset_id, version, db)
 
 
-def run_dp_synthesis_for_version(
-    dataset_id: uuid.UUID,
-    version_number: int,
-    payload: DPSynthesisRequestPayload,
-    db: Session,
-    idempotency_key: str | None = None,
-) -> DPSynthesisRun:
-    effective_idempotency_key = payload.idempotency_key or idempotency_key
-    if (
-        payload.idempotency_key
-        and idempotency_key
-        and payload.idempotency_key != idempotency_key
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail="Conflicting idempotency_key between request body and Idempotency-Key header",
-        )
-
+def _build_dp_config(payload: DPSynthesisRequestPayload) -> DPConfig:
     try:
-        cfg = DPConfig(
+        return DPConfig(
             num_rows=payload.num_rows,
             target_epsilon=payload.target_epsilon,
             delta=payload.delta,
@@ -315,7 +334,91 @@ def run_dp_synthesis_for_version(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
-    # Short Transaction 1: row lock on DatasetVersion, idempotency check, budget cap check, reservation insert
+
+def _find_existing_dp_artifact_key(
+    run_id: uuid.UUID,
+    explicit_key: str | None,
+    output_format: str = "parquet",
+) -> tuple[str | None, bool]:
+    """Check DB key and local storage for an existing artifact. Returns (key, is_ambiguous)."""
+    if explicit_key is not None:
+        return explicit_key, False
+    candidate_keys = list(
+        dict.fromkeys(
+            (
+                f"dp_synthetic/{run_id}/dp_synthetic_data.{output_format}",
+                f"dp_synthetic/{run_id}/dp_synthetic_data.parquet",
+                f"dp_synthetic/{run_id}/dp_synthetic_data.csv",
+            )
+        )
+    )
+    for key in candidate_keys:
+        try:
+            if storage.get_path(key).is_file():
+                return key, False
+        except Exception:
+            return None, True
+    return None, False
+
+
+def release_dp_reservation_safely(
+    run_id: uuid.UUID,
+    error_message: str,
+    db: Session,
+) -> DPSynthesisRun | None:
+    """Safely release a pre-artifact DP reservation, or preserve it if an artifact exists or state is ambiguous."""
+    run = db.get(DPSynthesisRun, run_id)
+    if run is None or run.status == "succeeded":
+        return run
+
+    cfg_fmt = str((run.configuration or {}).get("output_format") or "parquet")
+    found_key, ambiguous = _find_existing_dp_artifact_key(
+        run.id, run.artifact_key, cfg_fmt
+    )
+    if ambiguous:
+        return run
+
+    now = datetime.now(timezone.utc)
+    if found_key is not None:
+        run.status = "failed"
+        run.artifact_key = found_key
+        run.error_message = error_message[:500]
+        run.completed_at = now
+        db.commit()
+        db.refresh(run)
+        return run
+
+    run.status = "failed"
+    run.dp_status = "failed"
+    run.artifact_key = None
+    run.error_message = error_message[:500]
+    run.completed_at = now
+    db.commit()
+    db.refresh(run)
+    return run
+
+
+def reserve_dp_synthesis_run(
+    dataset_id: uuid.UUID,
+    version_number: int,
+    payload: DPSynthesisRequestPayload,
+    db: Session,
+    idempotency_key: str | None = None,
+) -> tuple[DPSynthesisRun, bool]:
+    """Validate DP config and transactionally reserve privacy budget on DatasetVersion."""
+    effective_idempotency_key = payload.idempotency_key or idempotency_key
+    if (
+        payload.idempotency_key
+        and idempotency_key
+        and payload.idempotency_key != idempotency_key
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Conflicting idempotency_key between request body and Idempotency-Key header",
+        )
+
+    cfg = _build_dp_config(payload)
+
     version_stmt = select(DatasetVersion).where(
         DatasetVersion.dataset_id == dataset_id,
         DatasetVersion.version_number == version_number,
@@ -337,7 +440,7 @@ def run_dp_synthesis_for_version(
         )
         if existing is not None:
             db.rollback()
-            return existing
+            return existing, True
 
     input_path = storage.get_path(version.storage_key)
     if not input_path.is_file():
@@ -387,6 +490,79 @@ def run_dp_synthesis_for_version(
     db.add(run)
     db.commit()
     db.refresh(run)
+    return run, False
+
+
+def execute_reserved_dp_synthesis_run(
+    run_id: uuid.UUID,
+    dataset_id: uuid.UUID,
+    version_number: int,
+    payload: DPSynthesisRequestPayload,
+    db: Session,
+    *,
+    release_on_failure: bool = True,
+    progress_callback=None,
+) -> DPSynthesisRun:
+    """Execute training and artifact release for an already-reserved DPSynthesisRun."""
+    with _acquire_dp_run_execution_lock(run_id, db) as lock_acquired:
+        if not lock_acquired:
+            raise DPExecutionAlreadyOwnedError(
+                f"DPSynthesisRun {run_id} is already actively owned by another worker"
+            )
+        return _execute_reserved_dp_synthesis_run_locked(
+            run_id=run_id,
+            dataset_id=dataset_id,
+            version_number=version_number,
+            payload=payload,
+            db=db,
+            release_on_failure=release_on_failure,
+            progress_callback=progress_callback,
+        )
+
+
+def _execute_reserved_dp_synthesis_run_locked(
+    run_id: uuid.UUID,
+    dataset_id: uuid.UUID,
+    version_number: int,
+    payload: DPSynthesisRequestPayload,
+    db: Session,
+    *,
+    release_on_failure: bool = True,
+    progress_callback=None,
+) -> DPSynthesisRun:
+    """Locked inner implementation of execute_reserved_dp_synthesis_run."""
+    run = db.get(DPSynthesisRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Reserved DP synthesis run not found")
+
+    if run.status == "succeeded":
+        return run
+
+    cfg = _build_dp_config(payload)
+    found_key, ambiguous = _find_existing_dp_artifact_key(
+        run.id, run.artifact_key, cfg.output_format
+    )
+    if ambiguous:
+        raise RuntimeError("Storage state is ambiguous for reserved DP synthesis run")
+    if found_key is not None:
+        if run.artifact_key is None:
+            run.artifact_key = found_key
+            db.commit()
+            db.refresh(run)
+        if run.status == "failed":
+            raise HTTPException(
+                status_code=422,
+                detail="DP synthesis run already failed after artifact release; refusing to retrain",
+            )
+        return run
+
+    version = db.get(DatasetVersion, run.dataset_version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Dataset version not found")
+
+    input_path = storage.get_path(version.storage_key)
+    if not input_path.is_file():
+        raise HTTPException(status_code=404, detail="Stored dataset file not found")
 
     artifact_key = f"dp_synthetic/{run.id}/dp_synthetic_data.{cfg.output_format}"
     temp = tempfile.NamedTemporaryFile(suffix=f".{cfg.output_format}", delete=False)
@@ -396,6 +572,9 @@ def run_dp_synthesis_for_version(
     saved_acct: dict | None = None
 
     try:
+        if progress_callback is not None:
+            progress_callback(25, "training")
+
         meta = run_dp_synthesis_file(
             input_path=input_path,
             output_path=temp_path,
@@ -418,9 +597,15 @@ def run_dp_synthesis_for_version(
             "sampling": "poisson",
             "secure_rng": bool(acct.get("secure_rng", False)),
         }
+        if progress_callback is not None:
+            progress_callback(90, "saving_artifact")
+
         storage.save(temp_path, artifact_key)
         artifact_saved = True
         saved_acct = acct
+
+        if progress_callback is not None:
+            progress_callback(95, "finalizing")
         completed_at = datetime.now(timezone.utc)
         duration = (completed_at - run.started_at).total_seconds() if run.started_at else 0.0
         mlflow_run_id = log_dp_synthesis_run(
@@ -466,56 +651,85 @@ def run_dp_synthesis_for_version(
         db.rollback()
         if not artifact_saved:
             storage.delete(artifact_key)
-        failed = db.get(DPSynthesisRun, run.id)
-        if failed is not None:
-            completed_at = datetime.now(timezone.utc)
-            duration = (
-                (completed_at - failed.started_at).total_seconds()
-                if failed.started_at
-                else 0.0
-            )
-            try:
-                log_dp_synthesis_run(
-                    DPTrackingPayload(
-                        dp_run_id=str(failed.id),
-                        dataset_id=str(dataset_id),
-                        dataset_version=version_number,
-                        requested_rows=payload.num_rows,
-                        generated_rows=None,
-                        duration_seconds=duration,
-                        status="failed",
-                        dp_status="failed",
-                        requested_epsilon=cfg.target_epsilon,
-                        achieved_epsilon=saved_acct["epsilon"] if saved_acct else None,
-                        delta=cfg.delta,
-                        noise_multiplier=saved_acct["noise_multiplier"] if saved_acct else None,
-                        max_grad_norm=cfg.max_grad_norm,
-                        sample_rate=saved_acct["sample_rate"] if saved_acct else None,
-                        training_steps=saved_acct["training_steps"] if saved_acct else None,
-                        accountant_type=saved_acct["accountant_type"] if saved_acct else None,
-                        secure_rng=cfg.secure_mode,
-                        error_message=str(exc),
-                    )
+        if artifact_saved or release_on_failure:
+            failed = db.get(DPSynthesisRun, run.id)
+            if failed is not None:
+                completed_at = datetime.now(timezone.utc)
+                duration = (
+                    (completed_at - failed.started_at).total_seconds()
+                    if failed.started_at
+                    else 0.0
                 )
-            except Exception:
-                pass
-            failed.status = "failed"
-            failed.dp_status = "failed"
-            failed.artifact_key = artifact_key if artifact_saved else None
-            if saved_acct is not None:
-                failed.achieved_epsilon = saved_acct["epsilon"]
-                failed.noise_multiplier = saved_acct["noise_multiplier"]
-                failed.training_steps = saved_acct["training_steps"]
-                failed.accountant_metadata = saved_acct
-            failed.error_message = str(exc)
-            failed.completed_at = completed_at
-            db.commit()
-        raise HTTPException(
-            status_code=422,
-            detail=f"DP synthesis failed: {str(exc)}",
-        )
+                try:
+                    log_dp_synthesis_run(
+                        DPTrackingPayload(
+                            dp_run_id=str(failed.id),
+                            dataset_id=str(dataset_id),
+                            dataset_version=version_number,
+                            requested_rows=payload.num_rows,
+                            generated_rows=None,
+                            duration_seconds=duration,
+                            status="failed",
+                            dp_status="failed",
+                            requested_epsilon=cfg.target_epsilon,
+                            achieved_epsilon=saved_acct["epsilon"] if saved_acct else None,
+                            delta=cfg.delta,
+                            noise_multiplier=saved_acct["noise_multiplier"] if saved_acct else None,
+                            max_grad_norm=cfg.max_grad_norm,
+                            sample_rate=saved_acct["sample_rate"] if saved_acct else None,
+                            training_steps=saved_acct["training_steps"] if saved_acct else None,
+                            accountant_type=saved_acct["accountant_type"] if saved_acct else None,
+                            secure_rng=cfg.secure_mode,
+                            error_message=str(exc),
+                        )
+                    )
+                except Exception:
+                    pass
+                failed.status = "failed"
+                failed.dp_status = "failed" if not artifact_saved else failed.dp_status
+                failed.artifact_key = artifact_key if artifact_saved else None
+                if saved_acct is not None:
+                    failed.achieved_epsilon = saved_acct["epsilon"]
+                    failed.noise_multiplier = saved_acct["noise_multiplier"]
+                    failed.training_steps = saved_acct["training_steps"]
+                    failed.accountant_metadata = saved_acct
+                failed.error_message = str(exc)
+                failed.completed_at = completed_at
+                db.commit()
+        if release_on_failure:
+            raise HTTPException(
+                status_code=422,
+                detail=f"DP synthesis failed: {str(exc)}",
+            )
+        raise
     finally:
         temp_path.unlink(missing_ok=True)
+
+
+def run_dp_synthesis_for_version(
+    dataset_id: uuid.UUID,
+    version_number: int,
+    payload: DPSynthesisRequestPayload,
+    db: Session,
+    idempotency_key: str | None = None,
+) -> DPSynthesisRun:
+    run, is_existing = reserve_dp_synthesis_run(
+        dataset_id=dataset_id,
+        version_number=version_number,
+        payload=payload,
+        db=db,
+        idempotency_key=idempotency_key,
+    )
+    if is_existing:
+        return run
+    return execute_reserved_dp_synthesis_run(
+        run_id=run.id,
+        dataset_id=dataset_id,
+        version_number=version_number,
+        payload=payload,
+        db=db,
+        release_on_failure=True,
+    )
 
 
 def get_dp_run(run_id: uuid.UUID, db: Session) -> DPSynthesisRun:
@@ -540,3 +754,114 @@ def get_dp_artifact_path(run_id: uuid.UUID, db: Session) -> tuple[Path, str]:
         )
     filename = f"dp_synthetic_{run.id}.{run.artifact_format or 'parquet'}"
     return path, filename
+
+
+def recover_stale_dp_reservations(
+    db: Session,
+    stale_after_seconds: int = 1800,
+    active_task_ids: set[str] | None = None,
+) -> dict[str, int]:
+    """Safely reconcile stale pending/running DPSynthesisRun reservations without losing released artifacts."""
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        acquired = db.scalar(text("SELECT pg_try_advisory_xact_lock(723402)"))
+        if not acquired:
+            return {
+                "checked": 0,
+                "skipped_active": 0,
+                "ambiguous_skipped": 0,
+                "preserved_with_artifact": 0,
+                "released_reservations": 0,
+            }
+
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(seconds=stale_after_seconds)
+    started_or_created = func.coalesce(
+        DPSynthesisRun.started_at, DPSynthesisRun.created_at
+    )
+    stmt = select(DPSynthesisRun).where(
+        DPSynthesisRun.status.in_(["pending", "running"]),
+        started_or_created < cutoff,
+    )
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        stmt = stmt.with_for_update(skip_locked=True)
+
+    stale_runs = db.scalars(stmt).all()
+    counts = {
+        "checked": len(stale_runs),
+        "skipped_active": 0,
+        "ambiguous_skipped": 0,
+        "preserved_with_artifact": 0,
+        "released_reservations": 0,
+    }
+
+    for run in stale_runs:
+        with _acquire_dp_run_execution_lock(run.id, db) as lock_acquired:
+            if not lock_acquired:
+                counts["skipped_active"] += 1
+                continue
+
+            linked_job = db.scalar(
+                select(BackgroundJob).where(BackgroundJob.dp_synthesis_run_id == run.id)
+            )
+            if (
+                active_task_ids is not None
+                and linked_job is not None
+                and linked_job.celery_task_id
+                and linked_job.celery_task_id in active_task_ids
+            ):
+                counts["skipped_active"] += 1
+                continue
+
+            cfg_fmt = str((run.configuration or {}).get("output_format") or "parquet")
+            candidate_keys = list(
+                dict.fromkeys(
+                    k
+                    for k in (
+                        run.artifact_key,
+                        f"dp_synthetic/{run.id}/dp_synthetic_data.{cfg_fmt}",
+                        f"dp_synthetic/{run.id}/dp_synthetic_data.parquet",
+                        f"dp_synthetic/{run.id}/dp_synthetic_data.csv",
+                    )
+                    if k
+                )
+            )
+
+            found_artifact_key: str | None = run.artifact_key
+            ambiguous = False
+            if found_artifact_key is None:
+                for key in candidate_keys:
+                    try:
+                        if storage.get_path(key).is_file():
+                            found_artifact_key = key
+                            break
+                    except Exception:
+                        ambiguous = True
+                        break
+
+            if ambiguous:
+                counts["ambiguous_skipped"] += 1
+                continue
+
+            if found_artifact_key is not None:
+                # Artifact was already persisted: preserve expenditure & accountant metadata
+                run.status = "failed"
+                run.artifact_key = found_artifact_key
+                run.error_message = (
+                    "Recovered stale DP run with released artifact preserved"
+                )
+                run.completed_at = now
+                counts["preserved_with_artifact"] += 1
+                continue
+
+            # Confirmed no artifact was released and task is not active -> release reservation
+            run.status = "failed"
+            run.dp_status = "failed"
+            run.artifact_key = None
+            run.error_message = (
+                "Stale DP reservation released after worker interruption (no artifact released)"
+            )
+            run.completed_at = now
+            counts["released_reservations"] += 1
+
+    db.commit()
+    return counts

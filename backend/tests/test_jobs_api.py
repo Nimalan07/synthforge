@@ -148,7 +148,8 @@ def test_synthesis_and_evaluation_jobs_end_to_end(
     r_poll_queued = isolated_env.get(f"/api/v1/jobs/{syn_job_id}")
     assert r_poll_queued.status_code == 200
     assert r_poll_queued.json()["status"] == "queued"
-    assert r_poll_queued.json()["progress"] is None
+    assert r_poll_queued.json()["progress"] == 0
+    assert r_poll_queued.json()["current_stage"] == "queued"
     assert r_poll_queued.json()["result"] is None
 
     # 2. Execute synthesis worker task
@@ -161,7 +162,8 @@ def test_synthesis_and_evaluation_jobs_end_to_end(
     assert r_poll_done.status_code == 200
     done_data = r_poll_done.json()
     assert done_data["status"] == "completed"
-    assert done_data["progress"] is None
+    assert done_data["progress"] == 100
+    assert done_data["current_stage"] == "completed"
     assert done_data["result"]["synthesis_run_id"] == syn_run_id
     assert done_data["result"]["generated_rows"] == 25
 
@@ -293,6 +295,8 @@ def test_job_failure_transition_and_enqueue_error(
     assert r_poll.status_code == 200
     data = r_poll.json()
     assert data["status"] == "failed"
+    assert data["progress"] == 25
+    assert data["current_stage"] == "training"
     assert data["completed_at"] is not None
     assert "\n" not in data["error_message"]
     assert "Simulated traceback error" in data["error_message"]
