@@ -1,3 +1,4 @@
+import secrets
 from typing import Any
 
 import numpy as np
@@ -17,8 +18,20 @@ def train_dp_vae(
     config: DPConfig,
 ) -> tuple[TabularVAE, dict[str, Any]]:
     """Train a TabularVAE with DP-SGD via Opacus PrivacyEngine."""
-    torch.manual_seed(config.random_seed)
     device = torch.device("cpu")
+
+    noise_generator: torch.Generator | None = None
+    if config.secure_mode:
+        noise_seed_source = "torchcsprng"
+    elif config.deterministic_noise:
+        torch.manual_seed(config.random_seed)
+        noise_generator = torch.Generator(device="cpu")
+        noise_generator.manual_seed(config.random_seed)
+        noise_seed_source = "deterministic_test_seed"
+    else:
+        noise_generator = torch.Generator(device="cpu")
+        noise_generator.manual_seed(secrets.randbits(63))
+        noise_seed_source = "secrets_prng"
 
     tensor_x = torch.tensor(encoded_data, dtype=torch.float32)
     dataset = TensorDataset(tensor_x)
@@ -41,6 +54,7 @@ def train_dp_vae(
         target_delta=config.delta,
         epochs=config.epochs,
         max_grad_norm=config.max_grad_norm,
+        noise_generator=noise_generator,
     )
 
     training_steps = 0
@@ -56,6 +70,11 @@ def train_dp_vae(
             optimizer.step()
             training_steps += 1
 
+    if training_steps <= 0:
+        raise ValueError(
+            "DP-VAE training completed 0 optimizer steps; no model or privacy guarantee produced"
+        )
+
     noise_multiplier = float(getattr(optimizer, "noise_multiplier", 0.0))
     sample_rate = float(effective_batch) / float(len(dataset))
     accountant_report = build_accountant_report(
@@ -68,6 +87,8 @@ def train_dp_vae(
         epochs=config.epochs,
         training_steps=training_steps,
         secure_rng=config.secure_mode,
+        epsilon_tolerance=config.epsilon_tolerance,
+        noise_seed_source=noise_seed_source,
     )
 
     if accountant_report["budget_exceeded"]:

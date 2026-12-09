@@ -39,6 +39,8 @@ class DPVAESynthesizer:
         self.preprocessor = DPTabularPreprocessor(
             numerical_bounds=self.config.numerical_bounds,
             categorical_vocabularies=self.config.categorical_vocabularies,
+            public_schema=self.config.public_schema,
+            strict_public_metadata=self.config.strict_public_metadata,
             exclude_identifiers=self.config.exclude_identifiers,
         )
         encoded = self.preprocessor.fit_transform(df)
@@ -52,7 +54,8 @@ class DPVAESynthesizer:
         if num_rows <= 0:
             raise ValueError("num_rows must be a positive integer")
 
-        torch.manual_seed(self.config.random_seed + 1000)
+        if self.config.deterministic_noise:
+            torch.manual_seed(self.config.random_seed + 1000)
         self.model.eval()
         with torch.no_grad():
             z = torch.randn(num_rows, self.model.latent_dim)
@@ -74,11 +77,22 @@ class DPVAESynthesizer:
         assumptions = [
             "Record-level (add/remove one record) differential privacy via Opacus DP-SGD.",
             "Numerical bounds and categorical vocabularies are treated as public/data-independent metadata.",
-            "Column schema inference (detect_schema) inspects input column types; for strict end-to-end DP, pre-specify bounds and vocabularies for all non-identifier columns.",
         ]
+        if self.config.strict_public_metadata:
+            assumptions.append(
+                "Strict public metadata mode enabled: column types and bounds derived exclusively from caller-supplied public_schema."
+            )
+        else:
+            assumptions.append(
+                "Column schema inference (detect_schema) inspects input column types; enable strict_public_metadata with public_schema for data-independent preprocessing."
+            )
         if not self.config.secure_mode:
             assumptions.append(
-                "Prototype mode (secure_mode=False because torchcsprng is not installed); not for production DP release."
+                "Prototype mode (secure_mode=False because torchcsprng is not installed; uses standard PyTorch PRNG seeded via secrets); not for production DP release."
+            )
+        else:
+            assumptions.append(
+                "Secure RNG enabled (torchcsprng), but full end-to-end DP certification has not been completed (secure_rng_unaudited)."
             )
         if self.preprocessor.used_default_bounds:
             assumptions.append(

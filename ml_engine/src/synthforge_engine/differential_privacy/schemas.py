@@ -6,6 +6,14 @@ import pandas as pd
 
 MAX_DP_ROWS = 500_000
 MAX_DP_EPOCHS = 500
+VALID_PUBLIC_SCHEMA_TYPES = {
+    "numerical",
+    "integer",
+    "categorical",
+    "boolean",
+    "identifier",
+    "excluded",
+}
 
 
 @dataclass
@@ -19,9 +27,13 @@ class DPConfig:
     learning_rate: float = 0.001
     latent_dim: int = 16
     random_seed: int = 42
+    deterministic_noise: bool = False
     secure_mode: bool = False
+    epsilon_tolerance: float = 1e-6
     numerical_bounds: dict[str, tuple[float, float]] = field(default_factory=dict)
     categorical_vocabularies: dict[str, list[str]] = field(default_factory=dict)
+    public_schema: dict[str, str] | None = None
+    strict_public_metadata: bool = False
     exclude_identifiers: bool = True
     output_format: str = "parquet"
 
@@ -44,12 +56,28 @@ class DPConfig:
             raise ValueError("learning_rate must be positive")
         if self.latent_dim < 2:
             raise ValueError("latent_dim must be at least 2")
+        if self.epsilon_tolerance < 0.0:
+            raise ValueError("epsilon_tolerance must be non-negative")
         self.output_format = self.output_format.lower()
         if self.output_format not in {"parquet", "csv"}:
             raise ValueError(f"Unsupported output_format: {self.output_format}")
         if self.secure_mode and importlib.util.find_spec("torchcsprng") is None:
             raise ValueError(
                 "secure_mode=True requires torchcsprng, which is not installed in this environment"
+            )
+        if self.public_schema is not None:
+            normalized_schema: dict[str, str] = {}
+            for col, col_type in self.public_schema.items():
+                norm_type = str(col_type).lower().strip()
+                if norm_type not in VALID_PUBLIC_SCHEMA_TYPES:
+                    raise ValueError(
+                        f"Unsupported public_schema type '{col_type}' for column '{col}'"
+                    )
+                normalized_schema[str(col)] = norm_type
+            self.public_schema = normalized_schema
+        if self.strict_public_metadata and not self.public_schema:
+            raise ValueError(
+                "strict_public_metadata=True requires an explicit public_schema"
             )
         for col, bounds in self.numerical_bounds.items():
             if len(bounds) != 2 or bounds[0] >= bounds[1]:
