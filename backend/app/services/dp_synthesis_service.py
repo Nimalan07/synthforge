@@ -3,13 +3,18 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+import opacus
 from fastapi import HTTPException
+from opacus.accountants import RDPAccountant
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from synthforge_engine.differential_privacy import DPConfig, run_dp_synthesis_file
 
 from app.models import DPSynthesisRun, DatasetVersion
-from app.schemas.dp_synthesis import DPSynthesisRequestPayload
+from app.schemas.dp_synthesis import (
+    DPDatasetVersionBudgetRead,
+    DPSynthesisRequestPayload,
+)
 from app.services.mlflow_tracking import (
     DPTrackingPayload,
     log_dp_synthesis_run,
@@ -19,12 +24,248 @@ from app.storage.local import LocalStorage
 storage = LocalStorage()
 
 
-def run_dp_synthesis_for_version(
+def _is_released_run(run: DPSynthesisRun) -> bool:
+    """Return True if the run produced/released a private-data-dependent artifact."""
+    return run.status == "succeeded" or (
+        run.status == "failed" and run.artifact_key is not None
+    )
+
+
+def _is_pending_reservation(run: DPSynthesisRun) -> bool:
+    """Return True if the run currently holds an active privacy budget reservation."""
+    return run.status in {"pending", "running"}
+
+
+def compute_dataset_version_dp_budget(
+    dataset_id: uuid.UUID,
+    version: DatasetVersion,
+    db: Session,
+) -> DPDatasetVersionBudgetRead:
+    """Compute cumulative DP budget and compatibility status for a DatasetVersion."""
+    runs = db.scalars(
+        select(DPSynthesisRun)
+        .where(DPSynthesisRun.dataset_version_id == version.id)
+        .order_by(DPSynthesisRun.created_at.asc())
+    ).all()
+
+    released_runs = [r for r in runs if _is_released_run(r)]
+    pending_runs = [r for r in runs if _is_pending_reservation(r)]
+    reserved_epsilon = round(sum(float(r.requested_epsilon) for r in pending_runs), 6)
+
+    assumptions: list[str] = [
+        "Only runs with released private-data-dependent artifacts are composed; failed runs without released artifacts are excluded.",
+    ]
+    warnings: list[str] = []
+
+    if pending_runs:
+        warnings.append(
+            f"{len(pending_runs)} active DP synthesis reservation(s) totaling {reserved_epsilon} requested epsilon are in progress."
+        )
+
+    if not released_runs:
+        assumptions.append("No released DP synthesis runs exist for this dataset version.")
+        return DPDatasetVersionBudgetRead(
+            dataset_id=dataset_id,
+            dataset_version_id=version.id,
+            version_number=version.version_number,
+            successful_releases=0,
+            pending_reservations=len(pending_runs),
+            reserved_epsilon=reserved_epsilon,
+            cumulative_epsilon=0.0,
+            cumulative_delta=None,
+            composition_method="none",
+            accountant_compatible=True,
+            reliable=True,
+            assumptions=assumptions,
+            warnings=warnings,
+        )
+
+    epsilons: list[float] = []
+    deltas: list[float] = []
+    adjacencies: set[str] = set()
+    accountant_types: set[str] = set()
+    opacus_versions: set[str] = set()
+    replay_steps: list[tuple[float, float, int]] = []
+    missing_for_basic = False
+    missing_for_replay = False
+    incompatible_sampling = False
+    has_failed_with_artifact = False
+    has_experimental = False
+
+    for run in released_runs:
+        if run.status == "failed" and run.artifact_key is not None:
+            has_failed_with_artifact = True
+        if run.dp_status == "experimental":
+            has_experimental = True
+
+        meta = run.accountant_metadata or {}
+        eps = run.achieved_epsilon if run.achieved_epsilon is not None else meta.get("epsilon")
+        delta = run.delta if run.delta is not None else meta.get("delta")
+        adjacency = meta.get("adjacency")
+        acct_type = meta.get("accountant_type")
+        noise_mult = (
+            run.noise_multiplier
+            if run.noise_multiplier is not None
+            else meta.get("noise_multiplier")
+        )
+        sample_rate = meta.get("sample_rate")
+        steps = (
+            run.training_steps
+            if run.training_steps is not None
+            else meta.get("training_steps")
+        )
+        acct_cfg = meta.get("accountant_config") or {}
+        sampling_mech = acct_cfg.get("sampling", "poisson")
+        if acct_cfg.get("opacus_version"):
+            opacus_versions.add(str(acct_cfg["opacus_version"]))
+
+        if eps is None or delta is None or not (0.0 < float(delta) < 1.0) or not adjacency:
+            missing_for_basic = True
+        else:
+            epsilons.append(float(eps))
+            deltas.append(float(delta))
+            adjacencies.add(str(adjacency))
+
+        if acct_type:
+            accountant_types.add(str(acct_type))
+        else:
+            missing_for_replay = True
+
+        if sampling_mech != "poisson":
+            incompatible_sampling = True
+
+        if (
+            noise_mult is None
+            or float(noise_mult) <= 0.0
+            or sample_rate is None
+            or not (0.0 < float(sample_rate) <= 1.0)
+            or steps is None
+            or int(steps) <= 0
+        ):
+            missing_for_replay = True
+        else:
+            replay_steps.append((float(noise_mult), float(sample_rate), int(steps)))
+
+    if has_failed_with_artifact:
+        warnings.append(
+            "One or more failed runs already had a released artifact and are included in cumulative privacy expenditure."
+        )
+    if has_experimental:
+        warnings.append(
+            "Includes experimental DP-VAE runs (non-CSPRNG noise); cumulative epsilon is not a production DP certification."
+        )
+
+    if missing_for_basic or len(adjacencies) != 1:
+        warnings.append(
+            "Cumulative privacy composition is unavailable: released runs have missing epsilon/delta/adjacency metadata or conflicting adjacency definitions."
+        )
+        return DPDatasetVersionBudgetRead(
+            dataset_id=dataset_id,
+            dataset_version_id=version.id,
+            version_number=version.version_number,
+            successful_releases=len(released_runs),
+            pending_reservations=len(pending_runs),
+            reserved_epsilon=reserved_epsilon,
+            cumulative_epsilon=None,
+            cumulative_delta=None,
+            composition_method="unavailable",
+            accountant_compatible=False,
+            reliable=False,
+            assumptions=assumptions,
+            warnings=warnings,
+        )
+
+    ref_adjacency = next(iter(adjacencies))
+    ref_delta = deltas[0]
+    deltas_match = all(abs(d - ref_delta) <= 1e-12 for d in deltas)
+
+    if (
+        not missing_for_replay
+        and not incompatible_sampling
+        and len(opacus_versions) <= 1
+        and accountant_types == {"rdp"}
+        and ref_adjacency == "add_remove_one"
+        and deltas_match
+    ):
+        try:
+            rdp = RDPAccountant()
+            for noise_mult, sample_rate, steps in replay_steps:
+                rdp.history.append((noise_mult, sample_rate, steps))
+            cumulative_eps = float(rdp.get_epsilon(delta=ref_delta))
+            assumptions.extend(
+                [
+                    "Composed using Opacus RDPAccountant replay over (noise_multiplier, sample_rate, training_steps) under Poisson subsampling.",
+                    f"Consistent adjacency assumption: {ref_adjacency}; identical target delta={ref_delta}.",
+                ]
+            )
+            return DPDatasetVersionBudgetRead(
+                dataset_id=dataset_id,
+                dataset_version_id=version.id,
+                version_number=version.version_number,
+                successful_releases=len(released_runs),
+                pending_reservations=len(pending_runs),
+                reserved_epsilon=reserved_epsilon,
+                cumulative_epsilon=round(cumulative_eps, 6),
+                cumulative_delta=ref_delta,
+                composition_method="opacus_rdp_replay",
+                accountant_compatible=True,
+                reliable=True,
+                assumptions=assumptions,
+                warnings=warnings,
+            )
+        except Exception as exc:
+            warnings.append(f"RDP accountant replay failed ({exc}); falling back to sequential composition.")
+
+    # Incompatible or incomplete accountant parameters (but same adjacency & valid eps/delta)
+    sum_delta = sum(deltas)
+    if sum_delta >= 1.0:
+        warnings.append(
+            "Cumulative privacy composition is unavailable: conservative sequential delta sum >= 1.0."
+        )
+        return DPDatasetVersionBudgetRead(
+            dataset_id=dataset_id,
+            dataset_version_id=version.id,
+            version_number=version.version_number,
+            successful_releases=len(released_runs),
+            pending_reservations=len(pending_runs),
+            reserved_epsilon=reserved_epsilon,
+            cumulative_epsilon=None,
+            cumulative_delta=None,
+            composition_method="unavailable",
+            accountant_compatible=False,
+            reliable=False,
+            assumptions=assumptions,
+            warnings=warnings,
+        )
+
+    warnings.append(
+        "Accountant types, delta values, sampling assumptions, or replay parameters are incompatible or incomplete; returning conservative sequential basic composition upper bound (sum of epsilons and deltas)."
+    )
+    assumptions.append(
+        f"Conservative sequential composition fallback (sum of achieved_epsilon and delta) under consistent adjacency={ref_adjacency}."
+    )
+    return DPDatasetVersionBudgetRead(
+        dataset_id=dataset_id,
+        dataset_version_id=version.id,
+        version_number=version.version_number,
+        successful_releases=len(released_runs),
+        pending_reservations=len(pending_runs),
+        reserved_epsilon=reserved_epsilon,
+        cumulative_epsilon=round(sum(epsilons), 6),
+        cumulative_delta=sum_delta if not deltas_match else ref_delta,
+        composition_method="sequential_basic_fallback",
+        accountant_compatible=False,
+        reliable=False,
+        assumptions=assumptions,
+        warnings=warnings,
+    )
+
+
+def get_dataset_version_dp_budget(
     dataset_id: uuid.UUID,
     version_number: int,
-    payload: DPSynthesisRequestPayload,
     db: Session,
-) -> DPSynthesisRun:
+) -> DPDatasetVersionBudgetRead:
     version = db.scalar(
         select(DatasetVersion).where(
             DatasetVersion.dataset_id == dataset_id,
@@ -33,12 +274,25 @@ def run_dp_synthesis_for_version(
     )
     if version is None:
         raise HTTPException(status_code=404, detail="Dataset version not found")
+    return compute_dataset_version_dp_budget(dataset_id, version, db)
 
-    input_path = storage.get_path(version.storage_key)
-    if not input_path.is_file():
+
+def run_dp_synthesis_for_version(
+    dataset_id: uuid.UUID,
+    version_number: int,
+    payload: DPSynthesisRequestPayload,
+    db: Session,
+    idempotency_key: str | None = None,
+) -> DPSynthesisRun:
+    effective_idempotency_key = payload.idempotency_key or idempotency_key
+    if (
+        payload.idempotency_key
+        and idempotency_key
+        and payload.idempotency_key != idempotency_key
+    ):
         raise HTTPException(
-            status_code=404,
-            detail="Stored dataset file not found",
+            status_code=422,
+            detail="Conflicting idempotency_key between request body and Idempotency-Key header",
         )
 
     try:
@@ -61,6 +315,62 @@ def run_dp_synthesis_for_version(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
+    # Short Transaction 1: row lock on DatasetVersion, idempotency check, budget cap check, reservation insert
+    version_stmt = select(DatasetVersion).where(
+        DatasetVersion.dataset_id == dataset_id,
+        DatasetVersion.version_number == version_number,
+    )
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        version_stmt = version_stmt.with_for_update()
+
+    version = db.scalar(version_stmt)
+    if version is None:
+        db.rollback()
+        raise HTTPException(status_code=404, detail="Dataset version not found")
+
+    if effective_idempotency_key:
+        existing = db.scalar(
+            select(DPSynthesisRun).where(
+                DPSynthesisRun.dataset_version_id == version.id,
+                DPSynthesisRun.idempotency_key == effective_idempotency_key,
+            )
+        )
+        if existing is not None:
+            db.rollback()
+            return existing
+
+    input_path = storage.get_path(version.storage_key)
+    if not input_path.is_file():
+        db.rollback()
+        raise HTTPException(
+            status_code=404,
+            detail="Stored dataset file not found",
+        )
+
+    if payload.max_cumulative_epsilon is not None:
+        budget = compute_dataset_version_dp_budget(dataset_id, version, db)
+        if budget.cumulative_epsilon is None:
+            db.rollback()
+            raise HTTPException(
+                status_code=422,
+                detail="Cannot enforce max_cumulative_epsilon: cumulative privacy composition is unavailable due to incomplete or incompatible historical metadata",
+            )
+        projected_epsilon = (
+            float(budget.cumulative_epsilon)
+            + float(budget.reserved_epsilon)
+            + float(cfg.target_epsilon)
+        )
+        if projected_epsilon > float(payload.max_cumulative_epsilon):
+            db.rollback()
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Cumulative privacy budget cap exceeded: projected epsilon {projected_epsilon:.6f} "
+                    f"(released={budget.cumulative_epsilon}, reserved={budget.reserved_epsilon}, "
+                    f"requested={cfg.target_epsilon}) exceeds max_cumulative_epsilon={payload.max_cumulative_epsilon}"
+                ),
+            )
+
     run = DPSynthesisRun(
         dataset_version_id=version.id,
         algorithm="dp_vae",
@@ -71,6 +381,7 @@ def run_dp_synthesis_for_version(
         delta=cfg.delta,
         max_grad_norm=cfg.max_grad_norm,
         requested_rows=payload.num_rows,
+        idempotency_key=effective_idempotency_key,
         started_at=datetime.now(timezone.utc),
     )
     db.add(run)
@@ -81,6 +392,8 @@ def run_dp_synthesis_for_version(
     temp = tempfile.NamedTemporaryFile(suffix=f".{cfg.output_format}", delete=False)
     temp_path = Path(temp.name)
     temp.close()
+    artifact_saved = False
+    saved_acct: dict | None = None
 
     try:
         meta = run_dp_synthesis_file(
@@ -89,9 +402,25 @@ def run_dp_synthesis_for_version(
             config=cfg,
             input_format=version.file_format,
         )
-        storage.save(temp_path, artifact_key)
+        acct = dict(meta["accountant"])
+        actual_eps = float(acct["epsilon"])
+        if actual_eps > float(run.requested_epsilon) + 1e-6 or (
+            payload.max_cumulative_epsilon is not None
+            and actual_eps > float(run.requested_epsilon)
+        ):
+            raise ValueError(
+                f"Achieved epsilon {actual_eps} exceeded reserved budget {run.requested_epsilon}"
+            )
 
-        acct = meta["accountant"]
+        acct["accountant_config"] = {
+            "opacus_version": getattr(opacus, "__version__", "unknown"),
+            "accountant_type": acct.get("accountant_type", "rdp"),
+            "sampling": "poisson",
+            "secure_rng": bool(acct.get("secure_rng", False)),
+        }
+        storage.save(temp_path, artifact_key)
+        artifact_saved = True
+        saved_acct = acct
         completed_at = datetime.now(timezone.utc)
         duration = (completed_at - run.started_at).total_seconds() if run.started_at else 0.0
         mlflow_run_id = log_dp_synthesis_run(
@@ -135,7 +464,8 @@ def run_dp_synthesis_for_version(
         return run
     except Exception as exc:
         db.rollback()
-        storage.delete(artifact_key)
+        if not artifact_saved:
+            storage.delete(artifact_key)
         failed = db.get(DPSynthesisRun, run.id)
         if failed is not None:
             completed_at = datetime.now(timezone.utc)
@@ -144,29 +474,39 @@ def run_dp_synthesis_for_version(
                 if failed.started_at
                 else 0.0
             )
-            log_dp_synthesis_run(
-                DPTrackingPayload(
-                    dp_run_id=str(failed.id),
-                    dataset_id=str(dataset_id),
-                    dataset_version=version_number,
-                    requested_rows=payload.num_rows,
-                    generated_rows=None,
-                    duration_seconds=duration,
-                    status="failed",
-                    dp_status="failed",
-                    requested_epsilon=cfg.target_epsilon,
-                    achieved_epsilon=None,
-                    delta=cfg.delta,
-                    noise_multiplier=None,
-                    max_grad_norm=cfg.max_grad_norm,
-                    sample_rate=None,
-                    training_steps=None,
-                    accountant_type=None,
-                    secure_rng=cfg.secure_mode,
-                    error_message=str(exc),
+            try:
+                log_dp_synthesis_run(
+                    DPTrackingPayload(
+                        dp_run_id=str(failed.id),
+                        dataset_id=str(dataset_id),
+                        dataset_version=version_number,
+                        requested_rows=payload.num_rows,
+                        generated_rows=None,
+                        duration_seconds=duration,
+                        status="failed",
+                        dp_status="failed",
+                        requested_epsilon=cfg.target_epsilon,
+                        achieved_epsilon=saved_acct["epsilon"] if saved_acct else None,
+                        delta=cfg.delta,
+                        noise_multiplier=saved_acct["noise_multiplier"] if saved_acct else None,
+                        max_grad_norm=cfg.max_grad_norm,
+                        sample_rate=saved_acct["sample_rate"] if saved_acct else None,
+                        training_steps=saved_acct["training_steps"] if saved_acct else None,
+                        accountant_type=saved_acct["accountant_type"] if saved_acct else None,
+                        secure_rng=cfg.secure_mode,
+                        error_message=str(exc),
+                    )
                 )
-            )
+            except Exception:
+                pass
             failed.status = "failed"
+            failed.dp_status = "failed"
+            failed.artifact_key = artifact_key if artifact_saved else None
+            if saved_acct is not None:
+                failed.achieved_epsilon = saved_acct["epsilon"]
+                failed.noise_multiplier = saved_acct["noise_multiplier"]
+                failed.training_steps = saved_acct["training_steps"]
+                failed.accountant_metadata = saved_acct
             failed.error_message = str(exc)
             failed.completed_at = completed_at
             db.commit()

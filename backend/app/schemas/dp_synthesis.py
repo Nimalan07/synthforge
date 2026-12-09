@@ -20,6 +20,8 @@ class DPSynthesisRequestPayload(BaseModel):
     categorical_vocabularies: dict[str, list[str]] = Field(default_factory=dict)
     exclude_identifiers: bool = True
     output_format: Literal["parquet", "csv"] = "parquet"
+    max_cumulative_epsilon: float | None = Field(default=None, gt=0.0)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class DPSynthesisRunRead(BaseModel):
@@ -43,6 +45,28 @@ class DPSynthesisRunRead(BaseModel):
     accountant_metadata: dict[str, Any] | None
     assumptions: list[str] | None
     error_message: str | None
+    idempotency_key: str | None = None
     started_at: datetime | None
     completed_at: datetime | None
     created_at: datetime
+
+
+class DPDatasetVersionBudgetRead(BaseModel):
+    dataset_id: uuid.UUID
+    dataset_version_id: uuid.UUID
+    version_number: int
+    successful_releases: int
+    pending_reservations: int
+    reserved_epsilon: float
+    cumulative_epsilon: float | None
+    cumulative_delta: float | None
+    composition_method: Literal[
+        "none",
+        "opacus_rdp_replay",
+        "sequential_basic_fallback",
+        "unavailable",
+    ]
+    accountant_compatible: bool
+    reliable: bool
+    assumptions: list[str]
+    warnings: list[str]

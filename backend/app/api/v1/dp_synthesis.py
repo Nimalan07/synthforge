@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -14,10 +14,12 @@ from app.core.tenant import (
 )
 from app.models import DPSynthesisRun, Dataset, DatasetVersion, Project, User
 from app.schemas.dp_synthesis import (
+    DPDatasetVersionBudgetRead,
     DPSynthesisRequestPayload,
     DPSynthesisRunRead,
 )
 from app.services.dp_synthesis_service import (
+    get_dataset_version_dp_budget,
     get_dp_artifact_path,
     get_dp_run,
     run_dp_synthesis_for_version,
@@ -35,11 +37,32 @@ def synthesize_dp_dataset_version(
     dataset_id: uuid.UUID,
     version_number: int,
     payload: DPSynthesisRequestPayload,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     authorize_dataset_version(db, current_user, dataset_id, version_number, WRITE_ROLES)
-    return run_dp_synthesis_for_version(dataset_id, version_number, payload, db)
+    return run_dp_synthesis_for_version(
+        dataset_id,
+        version_number,
+        payload,
+        db,
+        idempotency_key=idempotency_key,
+    )
+
+
+@router.get(
+    "/datasets/{dataset_id}/versions/{version_number}/dp-budget",
+    response_model=DPDatasetVersionBudgetRead,
+)
+def get_dp_budget_for_dataset_version(
+    dataset_id: uuid.UUID,
+    version_number: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    authorize_dataset_version(db, current_user, dataset_id, version_number, READ_ROLES)
+    return get_dataset_version_dp_budget(dataset_id, version_number, db)
 
 
 @router.get("/dp-runs", response_model=list[DPSynthesisRunRead])
