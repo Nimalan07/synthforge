@@ -1,21 +1,40 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
-import { Download, Lock, ShieldAlert } from "lucide-react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { AlertTriangle, Download, Lock, ShieldAlert } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/dashboard-layout";
 import { useDatasets } from "@/hooks/use-datasets";
 import { api } from "@/lib/api";
-import type { DPSynthesisRun, DatasetVersion } from "@/lib/types";
+import type {
+  DPDatasetVersionBudget,
+  DPSynthesisRun,
+  DatasetVersion,
+} from "@/lib/types";
 import { formatDate, statusBadgeClass } from "@/lib/utils";
 
 function dpBadge(dpStatus: string): string {
   switch (dpStatus) {
-    case "dp_verified":
-      return "bg-emerald-500/15 text-emerald-400 border-emerald-500/30";
     case "experimental":
+    case "secure_rng_unaudited":
       return "bg-amber-500/15 text-amber-400 border-amber-500/30";
     default:
       return "bg-rose-500/15 text-rose-400 border-rose-500/30";
+  }
+}
+
+function formatCompositionMethod(
+  method: DPDatasetVersionBudget["composition_method"]
+): string {
+  switch (method) {
+    case "opacus_rdp_replay":
+      return "Opacus RDP Replay";
+    case "sequential_basic_fallback":
+      return "Sequential Basic Fallback";
+    case "unavailable":
+      return "Unavailable";
+    case "none":
+    default:
+      return "None (0 releases)";
   }
 }
 
@@ -28,6 +47,7 @@ export default function DPStudioPage() {
 
   const [numRows, setNumRows] = useState(100);
   const [targetEpsilon, setTargetEpsilon] = useState(5.0);
+  const [maxCumulativeEpsilon, setMaxCumulativeEpsilon] = useState("");
   const [delta, setDelta] = useState(1e-5);
   const [maxGradNorm, setMaxGradNorm] = useState(1.0);
   const [epochs, setEpochs] = useState(20);
@@ -37,16 +57,36 @@ export default function DPStudioPage() {
   const [outputFormat, setOutputFormat] = useState<"parquet" | "csv">("parquet");
 
   const [runs, setRuns] = useState<DPSynthesisRun[]>([]);
+  const [budget, setBudget] = useState<DPDatasetVersionBudget | null>(null);
+  const [budgetLoading, setBudgetLoading] = useState(false);
+  const [budgetError, setBudgetError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function refreshRuns() {
+  const refreshRuns = useCallback(async () => {
     try {
       setRuns(await api.listDPRuns());
     } catch {
       // ignore
     }
-  }
+  }, []);
+
+  const refreshBudget = useCallback(async () => {
+    if (!activeDatasetId) return;
+    setBudgetLoading(true);
+    setBudgetError(null);
+    try {
+      const data = await api.getDPBudget(activeDatasetId, selectedVersion);
+      setBudget(data);
+    } catch (err) {
+      setBudget(null);
+      setBudgetError(
+        err instanceof Error ? err.message : "Failed to load DP budget"
+      );
+    } finally {
+      setBudgetLoading(false);
+    }
+  }, [activeDatasetId, selectedVersion]);
 
   useEffect(() => {
     let active = true;
@@ -81,6 +121,49 @@ export default function DPStudioPage() {
     };
   }, [activeDatasetId]);
 
+  useEffect(() => {
+    if (!activeDatasetId) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) {
+        setBudgetLoading(true);
+        setBudgetError(null);
+      }
+    });
+    api
+      .getDPBudget(activeDatasetId, selectedVersion)
+      .then((data) => {
+        if (active) setBudget(data);
+      })
+      .catch((err) => {
+        if (active) {
+          setBudget(null);
+          setBudgetError(
+            err instanceof Error ? err.message : "Failed to load DP budget"
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setBudgetLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeDatasetId, selectedVersion]);
+
+  const parsedCap =
+    maxCumulativeEpsilon.trim() !== "" &&
+    Number.isFinite(Number(maxCumulativeEpsilon))
+      ? Number(maxCumulativeEpsilon)
+      : null;
+
+  const projectedWouldExceedCap =
+    parsedCap !== null &&
+    budget !== null &&
+    budget.cumulative_epsilon !== null &&
+    budget.cumulative_epsilon + budget.reserved_epsilon + targetEpsilon >
+      parsedCap;
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!activeDatasetId) return;
@@ -107,10 +190,12 @@ export default function DPStudioPage() {
         numerical_bounds,
         categorical_vocabularies,
         output_format: outputFormat,
+        ...(parsedCap !== null ? { max_cumulative_epsilon: parsedCap } : {}),
       });
-      await refreshRuns();
+      await Promise.all([refreshRuns(), refreshBudget()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "DP synthesis failed");
+      await Promise.all([refreshRuns(), refreshBudget()]);
     } finally {
       setSubmitting(false);
     }
@@ -284,7 +369,41 @@ export default function DPStudioPage() {
             />
           </div>
 
-          {error && <p className="text-xs text-rose-400">{error}</p>}
+          <div>
+            <label className="block text-[11px] text-slate-400">
+              Max Cumulative ε Cap (optional)
+            </label>
+            <input
+              type="number"
+              step="0.1"
+              min="0.1"
+              value={maxCumulativeEpsilon}
+              onChange={(e) => setMaxCumulativeEpsilon(e.target.value)}
+              placeholder="No cumulative cap"
+              className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
+            />
+          </div>
+
+          {projectedWouldExceedCap && (
+            <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-[11px] text-rose-200 flex gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-rose-400" />
+              <span>
+                Projected cumulative expenditure (
+                {(
+                  (budget?.cumulative_epsilon ?? 0) +
+                  (budget?.reserved_epsilon ?? 0) +
+                  targetEpsilon
+                ).toFixed(4)}
+                ) exceeds configured cap ({parsedCap}). The backend will reject this release.
+              </span>
+            </div>
+          )}
+
+          {error && (
+            <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-200">
+              {error}
+            </div>
+          )}
 
           <button
             type="submit"
@@ -295,8 +414,142 @@ export default function DPStudioPage() {
           </button>
         </form>
 
-        {/* DP Runs */}
-        <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 lg:col-span-2">
+        {/* Right column: Cumulative Budget + DP Runs */}
+        <div className="space-y-6 lg:col-span-2">
+          <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-white">
+                  Dataset Version Cumulative Privacy Budget
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Tracks cumulative expenditure across all released artifacts for v{selectedVersion}
+                </p>
+              </div>
+              {budget && (
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[10px] font-medium uppercase ${
+                    budget.accountant_compatible && budget.reliable
+                      ? "border-amber-500/30 bg-amber-500/15 text-amber-300"
+                      : "border-rose-500/30 bg-rose-500/15 text-rose-300"
+                  }`}
+                >
+                  {budget.accountant_compatible && budget.reliable
+                    ? "Experimental · Accountant Compatible"
+                    : "Incompatible / Unreliable"}
+                </span>
+              )}
+            </div>
+
+            {budgetLoading ? (
+              <p className="text-xs text-slate-400">
+                Loading cumulative privacy budget...
+              </p>
+            ) : budgetError ? (
+              <p className="text-xs text-rose-400">{budgetError}</p>
+            ) : !budget ? (
+              <p className="text-xs text-slate-400">
+                Select a dataset version to inspect its cumulative privacy budget.
+              </p>
+            ) : (
+              <>
+                <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                    <div className="text-[11px] text-slate-400">
+                      Cumulative ε
+                    </div>
+                    <div className="mt-1 text-base font-semibold text-white">
+                      {budget.cumulative_epsilon !== null
+                        ? budget.cumulative_epsilon.toFixed(4)
+                        : "Unavailable"}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                    <div className="text-[11px] text-slate-400">
+                      Cumulative δ
+                    </div>
+                    <div className="mt-1 text-base font-semibold text-white">
+                      {budget.cumulative_delta !== null
+                        ? budget.cumulative_delta.toExponential(2)
+                        : "—"}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                    <div className="text-[11px] text-slate-400">
+                      Reserved ε
+                    </div>
+                    <div className="mt-1 text-base font-semibold text-white">
+                      {budget.reserved_epsilon.toFixed(4)}
+                      <span className="ml-1 text-[11px] font-normal text-slate-400">
+                        ({budget.pending_reservations} pending)
+                      </span>
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                    <div className="text-[11px] text-slate-400">
+                      Successful Releases
+                    </div>
+                    <div className="mt-1 text-base font-semibold text-white">
+                      {budget.successful_releases}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                    <div className="text-[11px] text-slate-400">
+                      Max Allowed ε
+                    </div>
+                    <div className="mt-1 text-base font-semibold text-white">
+                      {parsedCap !== null ? parsedCap.toFixed(2) : "Uncapped"}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid gap-2 text-xs text-slate-300 sm:grid-cols-3">
+                  <div>
+                    <span className="text-slate-400">Composition Method: </span>
+                    <span className="font-medium text-white">
+                      {formatCompositionMethod(budget.composition_method)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Accountant Match: </span>
+                    <span className="font-medium text-white">
+                      {budget.accountant_compatible ? "Compatible" : "Incompatible"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Reliability: </span>
+                    <span className="font-medium text-white">
+                      {budget.reliable ? "Reliable (Replay)" : "Unreliable / Fallback"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-200 space-y-1">
+                  <div className="font-semibold text-amber-100">
+                    Experimental Randomness &amp; Certification Notice
+                  </div>
+                  <p>
+                    DP-VAE runs in this environment use experimental non-CSPRNG PyTorch randomness (secure_mode=False) and are not formally DP-certified, even when RDP replay succeeds.
+                  </p>
+                  {budget.warnings.map((w, idx) => (
+                    <p key={idx} className="text-amber-200/90">
+                      • {w}
+                    </p>
+                  ))}
+                </div>
+
+                {budget.assumptions.length > 0 && (
+                  <ul className="list-disc pl-5 text-[11px] text-slate-400 space-y-0.5">
+                    {budget.assumptions.map((a, idx) => (
+                      <li key={idx}>{a}</li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </section>
+
+          <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
           <h2 className="text-sm font-semibold text-white">
             DP Synthesis Runs &amp; Privacy Accountant Logs
           </h2>
@@ -375,6 +628,7 @@ export default function DPStudioPage() {
             </div>
           )}
         </section>
+        </div>
       </div>
     </DashboardLayout>
   );

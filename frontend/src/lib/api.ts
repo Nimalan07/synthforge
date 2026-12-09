@@ -3,6 +3,7 @@ import type {
   BackgroundJob,
   ComparisonResponse,
   DPSynthesisRun,
+  DPDatasetVersionBudget,
   Dataset,
   DatasetVersion,
   EvaluationRun,
@@ -272,11 +273,17 @@ export const api = {
       numerical_bounds: Record<string, [number, number]>;
       categorical_vocabularies: Record<string, string[]>;
       output_format: "parquet" | "csv";
+      max_cumulative_epsilon?: number | null;
+      idempotency_key?: string | null;
     }
   ) =>
     request<DPSynthesisRun>(
       `/datasets/${datasetId}/versions/${versionNumber}/synthesize-dp`,
       { method: "POST", body: JSON.stringify(payload) }
+    ),
+  getDPBudget: (datasetId: string, versionNumber: number) =>
+    request<DPDatasetVersionBudget>(
+      `/datasets/${datasetId}/versions/${versionNumber}/dp-budget`
     ),
   listDPRuns: () => request<DPSynthesisRun[]>("/dp-runs"),
   getDPDownloadUrl: (runId: string) => `${API_BASE_URL}/dp-runs/${runId}/download`,

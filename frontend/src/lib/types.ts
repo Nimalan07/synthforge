@@ -492,9 +492,31 @@ export interface DPSynthesisRun {
   accountant_metadata: Record<string, unknown> | null;
   assumptions: string[] | null;
   error_message: string | null;
+  idempotency_key?: string | null;
   started_at: string | null;
   completed_at: string | null;
   created_at: string;
+}
+
+
+export interface DPDatasetVersionBudget {
+  dataset_id: string;
+  dataset_version_id: string;
+  version_number: number;
+  successful_releases: number;
+  pending_reservations: number;
+  reserved_epsilon: number;
+  cumulative_epsilon: number | null;
+  cumulative_delta: number | null;
+  composition_method:
+    | "none"
+    | "opacus_rdp_replay"
+    | "sequential_basic_fallback"
+    | "unavailable";
+  accountant_compatible: boolean;
+  reliable: boolean;
+  assumptions: string[];
+  warnings: string[];
 }
 
 
