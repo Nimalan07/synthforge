@@ -1,8 +1,9 @@
+import math
 import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class AlgorithmInfo(BaseModel):
@@ -19,6 +20,14 @@ class SynthesisRequestPayload(BaseModel):
     random_seed: int | None = None
     parameters: dict[str, Any] = Field(default_factory=dict)
     output_format: Literal["parquet", "csv"] = "parquet"
+
+    @field_validator("parameters")
+    @classmethod
+    def _validate_finite_parameters(cls, value: dict[str, Any]) -> dict[str, Any]:
+        for key, val in value.items():
+            if isinstance(val, float) and not math.isfinite(val):
+                raise ValueError(f"Parameter '{key}' must be a finite number")
+        return value
 
 
 class SynthesisRunRead(BaseModel):

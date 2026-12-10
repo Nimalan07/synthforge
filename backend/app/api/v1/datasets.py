@@ -18,6 +18,7 @@ from app.services.dataset.manager import (
     create_dataset,
     create_dataset_version,
 )
+from app.services.dataset.service import sanitize_filename
 from app.storage.local import LocalStorage
 
 router = APIRouter(tags=["Datasets"])
@@ -121,8 +122,11 @@ def download_dataset_version(
             detail="Stored dataset file not found",
         )
 
+    safe_download_name = sanitize_filename(
+        version.original_filename, expected_format=version.file_format
+    )
     return FileResponse(
         path=path,
-        filename=version.original_filename,
+        filename=safe_download_name,
         media_type="application/octet-stream",
     )

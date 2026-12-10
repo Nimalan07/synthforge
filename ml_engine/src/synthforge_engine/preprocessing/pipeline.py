@@ -3,6 +3,7 @@ from typing import Any
 
 import pandas as pd
 
+from synthforge_engine.ingestion.csv_security import write_safe_csv
 from synthforge_engine.ingestion.loader import load_dataset
 from synthforge_engine.preprocessing.duplicates import handle_duplicates
 from synthforge_engine.preprocessing.encoding import (
@@ -88,7 +89,7 @@ def run_preprocessing_file(
     if out_fmt == "parquet":
         processed_df.to_parquet(dest, index=False)
     else:
-        processed_df.to_csv(dest, index=False)
+        write_safe_csv(processed_df, dest, index=False)
 
     report["output_format"] = out_fmt
     report["output_file_size_bytes"] = int(dest.stat().st_size)

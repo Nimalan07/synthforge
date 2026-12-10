@@ -493,6 +493,22 @@ export default function DPStudioPage() {
             </div>
           )}
 
+          {(targetEpsilon > 10 ||
+            (budget?.cumulative_epsilon ?? 0) +
+              (budget?.reserved_epsilon ?? 0) +
+              (Number.isFinite(targetEpsilon) ? targetEpsilon : 0) >
+              10) && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-200 flex gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
+              <span>
+                High epsilon warning (ε &gt; 10): larger epsilon values
+                generally provide weaker privacy protection. This run remains
+                experimental (secure_mode=False) and is not formally
+                privacy-certified.
+              </span>
+            </div>
+          )}
+
           {error && (
             <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-200">
               {error}

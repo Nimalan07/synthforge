@@ -13,6 +13,7 @@ from synthforge_engine.differential_privacy.schemas import (
     DPSynthesisResult,
 )
 from synthforge_engine.differential_privacy.trainer import train_dp_vae
+from synthforge_engine.ingestion.csv_security import write_safe_csv
 from synthforge_engine.ingestion.loader import load_dataset
 
 
@@ -126,7 +127,7 @@ def run_dp_synthesis_file(
     if config.output_format == "parquet":
         result.synthetic_df.to_parquet(dest, index=False)
     else:
-        result.synthetic_df.to_csv(dest, index=False)
+        write_safe_csv(result.synthetic_df, dest, index=False)
 
     metadata = dict(result.metadata)
     metadata["artifact_format"] = config.output_format

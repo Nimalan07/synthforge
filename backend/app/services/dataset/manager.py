@@ -25,6 +25,7 @@ async def create_dataset(
         )
 
     info = await inspect_upload(upload)
+    safe_filename = info["sanitized_filename"]
     storage_key = f"datasets/{uuid.uuid4()}.{info['file_format']}"
 
     try:
@@ -32,8 +33,8 @@ async def create_dataset(
 
         dataset = Dataset(
             project_id=project_id,
-            name=Path(upload.filename).stem[:255],
-            original_filename=upload.filename,
+            name=(Path(safe_filename).stem or "dataset")[:255],
+            original_filename=safe_filename,
             storage_key=storage_key,
             file_format=info["file_format"],
             file_size_bytes=info["file_size_bytes"],
@@ -46,7 +47,7 @@ async def create_dataset(
         version = DatasetVersion(
             dataset_id=dataset.id,
             version_number=1,
-            original_filename=upload.filename,
+            original_filename=safe_filename,
             storage_key=storage_key,
             file_format=info["file_format"],
             file_size_bytes=info["file_size_bytes"],
@@ -79,6 +80,7 @@ async def create_dataset_version(
         )
 
     info = await inspect_upload(upload)
+    safe_filename = info["sanitized_filename"]
     storage_key = f"datasets/{uuid.uuid4()}.{info['file_format']}"
 
     try:
@@ -100,7 +102,7 @@ async def create_dataset_version(
         version = DatasetVersion(
             dataset_id=dataset_id,
             version_number=next_version,
-            original_filename=upload.filename,
+            original_filename=safe_filename,
             storage_key=storage_key,
             file_format=info["file_format"],
             file_size_bytes=info["file_size_bytes"],
@@ -110,7 +112,7 @@ async def create_dataset_version(
         )
         db.add(version)
 
-        locked_dataset.original_filename = upload.filename
+        locked_dataset.original_filename = safe_filename
         locked_dataset.storage_key = storage_key
         locked_dataset.file_format = info["file_format"]
         locked_dataset.file_size_bytes = info["file_size_bytes"]

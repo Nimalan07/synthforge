@@ -97,6 +97,10 @@ def compute_dataset_version_dp_budget(
         warnings.append(
             f"{len(pending_runs)} active DP synthesis reservation(s) totaling {reserved_epsilon} requested epsilon are in progress."
         )
+        if reserved_epsilon > 10.0:
+            warnings.append(
+                "High pending privacy reservation (epsilon > 10): larger epsilon values generally provide weaker privacy protection."
+            )
 
     if not released_runs:
         assumptions.append("No released DP synthesis runs exist for this dataset version.")
@@ -228,6 +232,10 @@ def compute_dataset_version_dp_budget(
             for noise_mult, sample_rate, steps in replay_steps:
                 rdp.history.append((noise_mult, sample_rate, steps))
             cumulative_eps = float(rdp.get_epsilon(delta=ref_delta))
+            if cumulative_eps > 10.0:
+                warnings.append(
+                    "High cumulative privacy expenditure (epsilon > 10): larger epsilon values generally provide weaker privacy protection."
+                )
             assumptions.extend(
                 [
                     "Composed using Opacus RDPAccountant replay over (noise_multiplier, sample_rate, training_steps) under Poisson subsampling.",
@@ -280,6 +288,11 @@ def compute_dataset_version_dp_budget(
     assumptions.append(
         f"Conservative sequential composition fallback (sum of achieved_epsilon and delta) under consistent adjacency={ref_adjacency}."
     )
+    seq_eps = round(sum(epsilons), 6)
+    if seq_eps > 10.0:
+        warnings.append(
+            "High cumulative privacy expenditure (epsilon > 10): larger epsilon values generally provide weaker privacy protection."
+        )
     return DPDatasetVersionBudgetRead(
         dataset_id=dataset_id,
         dataset_version_id=version.id,
@@ -287,7 +300,7 @@ def compute_dataset_version_dp_budget(
         successful_releases=len(released_runs),
         pending_reservations=len(pending_runs),
         reserved_epsilon=reserved_epsilon,
-        cumulative_epsilon=round(sum(epsilons), 6),
+        cumulative_epsilon=seq_eps,
         cumulative_delta=sum_delta if not deltas_match else ref_delta,
         composition_method="sequential_basic_fallback",
         accountant_compatible=False,

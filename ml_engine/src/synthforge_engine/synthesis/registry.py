@@ -2,6 +2,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
+from synthforge_engine.ingestion.csv_security import write_safe_csv
 from synthforge_engine.ingestion.loader import load_dataset
 from synthforge_engine.synthesis.base import BaseSynthesizer
 from synthforge_engine.synthesis.ctgan import CTGANSynthesizer
@@ -111,7 +112,7 @@ def run_synthesis_file(
     if request.output_format == "parquet":
         result.synthetic_df.to_parquet(dest, index=False)
     else:
-        result.synthetic_df.to_csv(dest, index=False)
+        write_safe_csv(result.synthetic_df, dest, index=False)
 
     metadata = dict(result.metadata)
     metadata["artifact_format"] = request.output_format

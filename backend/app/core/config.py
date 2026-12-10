@@ -3,6 +3,14 @@ from urllib.parse import urlsplit
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from synthforge_engine.ingestion.limits import (
+    DEFAULT_MAX_CSV_FIELD_SIZE_BYTES,
+    DEFAULT_MAX_DATASET_CELLS,
+    DEFAULT_MAX_DATASET_COLUMNS,
+    DEFAULT_MAX_DATASET_ROWS,
+    DEFAULT_MAX_PARQUET_UNCOMPRESSED_MB,
+    DEFAULT_MAX_UPLOAD_SIZE_MB,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
@@ -17,7 +25,12 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
     STORAGE_BACKEND: str = "local"
     STORAGE_PATH: str = "storage"
-    MAX_UPLOAD_SIZE_MB: int = 100
+    MAX_UPLOAD_SIZE_MB: int = DEFAULT_MAX_UPLOAD_SIZE_MB
+    MAX_DATASET_ROWS: int = DEFAULT_MAX_DATASET_ROWS
+    MAX_DATASET_COLUMNS: int = DEFAULT_MAX_DATASET_COLUMNS
+    MAX_PARQUET_UNCOMPRESSED_MB: int = DEFAULT_MAX_PARQUET_UNCOMPRESSED_MB
+    MAX_DATASET_CELLS: int = DEFAULT_MAX_DATASET_CELLS
+    MAX_CSV_FIELD_SIZE_BYTES: int = DEFAULT_MAX_CSV_FIELD_SIZE_BYTES
     MLFLOW_TRACKING_URI: str = "http://localhost:5000"
     MLFLOW_EXPERIMENT_NAME: str = "synthforge"
     CELERY_BROKER_URL: str = "redis://localhost:6379/0"
@@ -68,6 +81,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_security_settings(self) -> "Settings":
+        for limit_name in (
+            "MAX_UPLOAD_SIZE_MB",
+            "MAX_DATASET_ROWS",
+            "MAX_DATASET_COLUMNS",
+            "MAX_PARQUET_UNCOMPRESSED_MB",
+            "MAX_DATASET_CELLS",
+            "MAX_CSV_FIELD_SIZE_BYTES",
+        ):
+            if getattr(self, limit_name) <= 0:
+                raise ValueError(f"{limit_name} must be a positive integer")
+
         origins = self.normalized_allowed_origins
         if any(origin == "*" for origin in origins):
             raise ValueError(
