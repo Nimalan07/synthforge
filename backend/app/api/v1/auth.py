@@ -1,12 +1,25 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.auth import get_current_user
+from app.core.auth import (
+    bearer_scheme,
+    get_current_user,
+    resolve_access_token_and_source,
+)
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import create_access_token, hash_password, verify_password
+from app.core.rate_limit import enforce_login_rate_limit, enforce_register_rate_limit
+from app.core.security import (
+    create_access_token,
+    decode_access_token,
+    get_token_remaining_ttl_seconds,
+    hash_password,
+    verify_password,
+)
+from app.core.token_revocation import revoke_token_jti
 from app.models import OrganizationMember, User
 from app.schemas.auth import (
     AuthLoginRequest,
@@ -23,8 +36,10 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 @router.post("/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
 def register_user(
     payload: AuthRegisterRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
+    enforce_register_rate_limit(request)
     user = User(
         email=payload.email.strip().lower(),
         display_name=payload.display_name.strip(),
@@ -47,9 +62,11 @@ def register_user(
 @router.post("/login", response_model=TokenResponse)
 def login_user(
     payload: AuthLoginRequest,
+    request: Request,
     response: Response,
     db: Session = Depends(get_db),
 ):
+    enforce_login_rate_limit(request, payload.email)
     email = payload.email.strip().lower()
     user = db.scalar(select(User).where(User.email == email))
     if (
@@ -83,8 +100,30 @@ def login_user(
 
 
 @router.post("/logout")
-def logout_user(response: Response):
-    response.delete_cookie(key="synthforge_access_token", path="/")
+def logout_user(
+    response: Response,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    synthforge_access_token: str | None = Cookie(default=None),
+):
+    token, _source = resolve_access_token_and_source(
+        credentials, synthforge_access_token
+    )
+    if token:
+        try:
+            payload = decode_access_token(token)
+        except HTTPException:
+            payload = None
+        if payload is not None:
+            ttl = get_token_remaining_ttl_seconds(payload)
+            revoke_token_jti(str(payload["jti"]), ttl)
+
+    response.delete_cookie(
+        key="synthforge_access_token",
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=(settings.APP_ENV == "production"),
+    )
     return {"status": "logged_out"}
 
 

@@ -17,6 +17,7 @@ from app.models import (
     Dataset,
     DatasetVersion,
     Organization,
+    OrganizationMember,
     Project,
     User,
 )
@@ -198,6 +199,16 @@ def test_prometheus_grafana_ollama_outages_do_not_break_core_apis(monkeypatch):
     client = TestClient(app)
     monkeypatch.setattr(mlops_api, "_check_http", lambda url, timeout=0.6: False)
 
+    suffix = uuid.uuid4().hex[:8]
+    uid = authenticate_test_client(client, f"oll_{suffix}@synthforge.dev", "OllamaOut")
+    with SessionLocal() as db:
+        org = Organization(name=f"InfraOrg {suffix}", created_by_user_id=uid)
+        db.add(org)
+        db.flush()
+        db.add(OrganizationMember(organization_id=org.id, user_id=uid, role="owner"))
+        db.commit()
+        org_id = org.id
+
     r_status = client.get("/api/v1/mlops/status")
     assert r_status.status_code == 200
     data = r_status.json()
@@ -210,8 +221,6 @@ def test_prometheus_grafana_ollama_outages_do_not_break_core_apis(monkeypatch):
     assert r_metrics.status_code == 200
 
     # Ollama offline -> Copilot returns controlled 503
-    suffix = uuid.uuid4().hex[:8]
-    uid = authenticate_test_client(client, f"oll_{suffix}@synthforge.dev", "OllamaOut")
     try:
         monkeypatch.setattr(
             copilot_graph_module,
@@ -222,7 +231,11 @@ def test_prometheus_grafana_ollama_outages_do_not_break_core_apis(monkeypatch):
         assert r_cop.status_code == 503
     finally:
         with SessionLocal() as db:
+            org = db.get(Organization, org_id)
+            if org is not None:
+                db.delete(org)
+                db.flush()
             u = db.get(User, uid)
             if u is not None:
                 db.delete(u)
-                db.commit()
+            db.commit()

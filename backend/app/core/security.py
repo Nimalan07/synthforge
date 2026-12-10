@@ -33,6 +33,7 @@ def create_access_token(
     payload = {
         "sub": str(user_id),
         "email": email,
+        "jti": str(uuid.uuid4()),
         "iat": now,
         "exp": expire,
     }
@@ -63,10 +64,19 @@ def decode_access_token(token: str) -> dict[str, Any]:
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if not payload.get("sub"):
+    if not payload.get("sub") or not payload.get("jti"):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid authentication token payload",
             headers={"WWW-Authenticate": "Bearer"},
         )
     return payload
+
+
+def get_token_remaining_ttl_seconds(payload: dict[str, Any]) -> int:
+    """Compute remaining lifetime in seconds until JWT expiration."""
+    exp = payload.get("exp")
+    if exp is None:
+        return max(1, settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES * 60)
+    now_ts = datetime.now(timezone.utc).timestamp()
+    return max(1, int(float(exp) - now_ts))

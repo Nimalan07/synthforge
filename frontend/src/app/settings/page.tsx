@@ -12,8 +12,6 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
-  const [email, setEmail] = useState("");
-  const [displayName, setDisplayName] = useState("");
   const [orgName, setOrgName] = useState("");
   const [ownerUserId, setOwnerUserId] = useState("");
   const [projectName, setProjectName] = useState("");
@@ -54,22 +52,6 @@ export default function SettingsPage() {
       active = false;
     };
   }, [refresh]);
-
-  async function handleCreateUser(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setMessage(null);
-    try {
-      const u = await api.createUser({ email, display_name: displayName });
-      setEmail("");
-      setDisplayName("");
-      setOwnerUserId(u.id);
-      setMessage(`Created user ${u.email}`);
-      await refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create user");
-    }
-  }
 
   async function handleCreateOrg(e: FormEvent) {
     e.preventDefault();
@@ -122,37 +104,24 @@ export default function SettingsPage() {
       )}
 
       <div className="grid gap-6 lg:grid-cols-3">
-        <form
-          onSubmit={handleCreateUser}
-          className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3"
-        >
-          <h2 className="text-sm font-semibold text-white">1. Create User</h2>
-          <input
-            type="email"
-            required
-            placeholder="admin@synthforge.dev"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-          />
-          <input
-            type="text"
-            required
-            placeholder="Display Name"
-            value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-          />
-          <button
-            type="submit"
-            className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
-          >
-            Create User
-          </button>
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
+          <h2 className="text-sm font-semibold text-white">
+            1. Account &amp; Membership
+          </h2>
+          <p className="text-xs leading-relaxed text-slate-300">
+            Account registration and organization membership are separate
+            operations. New users must register an account with a password on
+            the registration page before they can be added to an organization by
+            an organization owner or admin.
+          </p>
+          <p className="text-xs leading-relaxed text-slate-400">
+            Direct user creation from workspace settings has been removed to
+            prevent unauthenticated account creation.
+          </p>
           <div className="pt-2 text-xs text-slate-400">
-            Users: {users.length}
+            Organization Users: {users.length}
           </div>
-        </form>
+        </div>
 
         <form
           onSubmit={handleCreateOrg}

@@ -88,8 +88,6 @@ export const api = {
 
   // Workspace entities
   listUsers: () => request<User[]>("/users/"),
-  createUser: (body: { email: string; display_name: string }) =>
-    request<User>("/users/", { method: "POST", body: JSON.stringify(body) }),
 
   listOrganizations: () => request<Organization[]>("/organizations/"),
   createOrganization: (body: {

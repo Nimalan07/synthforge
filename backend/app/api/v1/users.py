@@ -2,38 +2,15 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user
 from app.core.database import get_db
 from app.core.tenant import get_user_organization_ids
 from app.models import OrganizationMember, User
-from app.schemas.user import UserCreate, UserRead
+from app.schemas.user import UserRead
 
 router = APIRouter(prefix="/users", tags=["Users"])
-
-
-@router.post("/", response_model=UserRead, status_code=201)
-def create_user(
-    payload: UserCreate,
-    db: Session = Depends(get_db),
-):
-    user = User(
-        email=payload.email.strip().lower(),
-        display_name=payload.display_name.strip(),
-    )
-    db.add(user)
-    try:
-        db.commit()
-        db.refresh(user)
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(
-            status_code=409,
-            detail="Email already registered",
-        )
-    return user
 
 
 @router.get("/", response_model=list[UserRead])

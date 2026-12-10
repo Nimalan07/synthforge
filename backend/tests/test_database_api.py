@@ -37,10 +37,14 @@ def test_user_organization_project_workflow_and_constraints():
         # 2. Register & authenticate valid user -> 201 + 200
         user_id = authenticate_test_client(client, email, "Test Admin")
 
-        # 3. Duplicate email -> 409
+        # 3. Duplicate email on registration -> 409
         r_dup_user = client.post(
-            "/api/v1/users/",
-            json={"email": email, "display_name": "Duplicate"},
+            "/api/v1/auth/register",
+            json={
+                "email": email,
+                "display_name": "Duplicate",
+                "password": "TestPassword123!",
+            },
         )
         assert r_dup_user.status_code == 409
         assert r_dup_user.json()["detail"] == "Email already registered"

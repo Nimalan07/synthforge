@@ -248,7 +248,10 @@ def test_httponly_cookie_login_and_logout(client):
         assert r_me.status_code == 200
         assert r_me.json()["email"] == email
 
-        r_logout = client.post("/api/v1/auth/logout")
+        r_logout = client.post(
+            "/api/v1/auth/logout",
+            headers={"X-Requested-With": "XMLHttpRequest"},
+        )
         assert r_logout.status_code == 200
         assert client.get("/api/v1/auth/me").status_code == 401
     finally:

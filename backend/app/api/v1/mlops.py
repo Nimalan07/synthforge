@@ -1,13 +1,17 @@
 from typing import Any
 from urllib.request import urlopen
+from uuid import UUID
 
 import redis
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy import text
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from app.core.auth import ADMIN_ROLES, READ_ROLES, get_current_user
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.tenant import get_user_organization_ids, verify_org_membership
+from app.models import Dataset, OrganizationMember, Project, User
 from app.services.mlflow_tracking.client import get_mlflow_client
 
 router = APIRouter(tags=["MLOps"])
@@ -22,7 +26,21 @@ def _check_http(url: str, timeout: float = 0.6) -> bool:
 
 
 @router.get("/mlops/status")
-def get_mlops_status(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_mlops_status(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    admin_membership = db.scalar(
+        select(OrganizationMember).where(
+            OrganizationMember.user_id == current_user.id,
+            OrganizationMember.role.in_(ADMIN_ROLES),
+        )
+    )
+    if admin_membership is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator role required to view MLOps infrastructure status",
+        )
     db_status = "disconnected"
     try:
         db.execute(text("SELECT 1"))
@@ -72,10 +90,35 @@ def get_mlops_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     }
 
 
+def _parse_uuid(value: Any) -> UUID | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return UUID(value.strip())
+    except ValueError:
+        return None
+
+
 @router.get("/mlops/experiments")
 def list_mlflow_experiments(
     limit: int = Query(default=50, ge=1, le=200),
+    organization_id: UUID | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    if organization_id is not None:
+        verify_org_membership(db, current_user, organization_id, READ_ROLES)
+        allowed_org_ids = {organization_id}
+    else:
+        allowed_org_ids = set(get_user_organization_ids(db, current_user.id))
+
+    if not allowed_org_ids:
+        return {
+            "available": True,
+            "experiment_name": settings.MLFLOW_EXPERIMENT_NAME,
+            "runs": [],
+        }
+
     try:
         client = get_mlflow_client()
         exp = client.get_experiment_by_name(settings.MLFLOW_EXPERIMENT_NAME)
@@ -86,11 +129,29 @@ def list_mlflow_experiments(
                 "runs": [],
             }
 
+        fetch_limit = min(max(limit * 4, 200), 1000)
         runs = client.search_runs(
             experiment_ids=[exp.experiment_id],
             order_by=["attributes.start_time DESC"],
-            max_results=limit,
+            max_results=fetch_limit,
         )
+
+        candidate_dataset_ids: set[UUID] = set()
+        for run in runs:
+            tags = run.data.tags or {}
+            params = run.data.params or {}
+            ds_uuid = _parse_uuid(tags.get("dataset_id") or params.get("dataset_id"))
+            if ds_uuid is not None:
+                candidate_dataset_ids.add(ds_uuid)
+
+        dataset_org_map: dict[UUID, UUID] = {}
+        if candidate_dataset_ids:
+            rows = db.execute(
+                select(Dataset.id, Project.organization_id)
+                .join(Project, Dataset.project_id == Project.id)
+                .where(Dataset.id.in_(candidate_dataset_ids))
+            ).all()
+            dataset_org_map = {ds_id: org_id for ds_id, org_id in rows}
 
         serialized: list[dict[str, Any]] = []
         for run in runs:
@@ -98,6 +159,24 @@ def list_mlflow_experiments(
             params = run.data.params or {}
             metrics = run.data.metrics or {}
             info = run.info
+
+            tag_org_id = _parse_uuid(tags.get("organization_id"))
+            ds_uuid = _parse_uuid(tags.get("dataset_id") or params.get("dataset_id"))
+
+            # Fail closed: require explicit, verifiable organization ownership.
+            if ds_uuid is not None:
+                resolved_org_id = dataset_org_map.get(ds_uuid)
+                if resolved_org_id is None:
+                    continue
+                if tag_org_id is not None and tag_org_id != resolved_org_id:
+                    continue
+            elif tag_org_id is not None:
+                resolved_org_id = tag_org_id
+            else:
+                continue
+
+            if resolved_org_id not in allowed_org_ids:
+                continue
 
             is_dp = tags.get("is_differentially_private") == "true" or (
                 params.get("algorithm") == "dp_vae"
@@ -151,6 +230,8 @@ def list_mlflow_experiments(
                     "end_time": info.end_time,
                 }
             )
+            if len(serialized) >= limit:
+                break
 
         return {
             "available": True,

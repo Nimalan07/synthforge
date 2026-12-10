@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import decode_access_token
+from app.core.token_revocation import is_token_jti_revoked
 from app.models import OrganizationMember, User
 
 VALID_ROLES = ("owner", "admin", "member", "viewer")
@@ -17,16 +18,30 @@ ADMIN_ROLES = ("owner", "admin")
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+def resolve_access_token_and_source(
+    credentials: HTTPAuthorizationCredentials | None,
+    synthforge_access_token: str | None,
+) -> tuple[str | None, str | None]:
+    """Resolve active access token with Bearer taking precedence over cookie."""
+    if (
+        credentials is not None
+        and credentials.scheme.lower() == "bearer"
+        and credentials.credentials
+    ):
+        return credentials.credentials, "bearer"
+    if synthforge_access_token:
+        return synthforge_access_token, "cookie"
+    return None, None
+
+
 def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     synthforge_access_token: str | None = Cookie(default=None),
     db: Session = Depends(get_db),
 ) -> User:
-    token: str | None = None
-    if credentials is not None and credentials.scheme.lower() == "bearer":
-        token = credentials.credentials
-    elif synthforge_access_token:
-        token = synthforge_access_token
+    token, _source = resolve_access_token_and_source(
+        credentials, synthforge_access_token
+    )
 
     if not token:
         raise HTTPException(
@@ -36,6 +51,12 @@ def get_current_user(
         )
 
     payload = decode_access_token(token)
+    if is_token_jti_revoked(str(payload["jti"])):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token has been revoked",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     try:
         user_id = uuid.UUID(str(payload["sub"]))
     except ValueError:

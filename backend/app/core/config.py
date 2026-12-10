@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -38,6 +39,90 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str = "synthforge-dev-jwt-secret-change-in-production"
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    AUTH_RATE_LIMIT_ENABLED: bool = True
+    AUTH_LOGIN_IP_MAX_ATTEMPTS: int = 20
+    AUTH_LOGIN_IP_WINDOW_SECONDS: int = 300
+    AUTH_LOGIN_ACCOUNT_MAX_ATTEMPTS: int = 10
+    AUTH_LOGIN_ACCOUNT_WINDOW_SECONDS: int = 300
+    AUTH_REGISTER_IP_MAX_ATTEMPTS: int = 10
+    AUTH_REGISTER_IP_WINDOW_SECONDS: int = 900
+    ALLOWED_ORIGINS: list[str] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
+    ALLOWED_HOSTS: list[str] = [
+        "localhost",
+        "127.0.0.1",
+        "testserver",
+        "host.docker.internal",
+    ]
+    METRICS_AUTH_TOKEN: str = ""
+
+    @property
+    def normalized_allowed_origins(self) -> list[str]:
+        return [
+            origin.strip().rstrip("/")
+            for origin in self.ALLOWED_ORIGINS
+            if origin and origin.strip()
+        ]
+
+    @model_validator(mode="after")
+    def _validate_security_settings(self) -> "Settings":
+        origins = self.normalized_allowed_origins
+        if any(origin == "*" for origin in origins):
+            raise ValueError(
+                "ALLOWED_ORIGINS cannot contain '*' when credentialed CORS is enabled"
+            )
+
+        hosts = [host.strip() for host in self.ALLOWED_HOSTS if host and host.strip()]
+
+        if self.APP_ENV.strip().lower() == "production":
+            secret = self.JWT_SECRET_KEY.strip()
+            if (
+                not secret
+                or secret == "synthforge-dev-jwt-secret-change-in-production"
+            ):
+                raise ValueError(
+                    "JWT_SECRET_KEY must be set to a strong non-default secret when APP_ENV=production"
+                )
+            if len(secret) < 32:
+                raise ValueError(
+                    "JWT_SECRET_KEY must be at least 32 characters long when APP_ENV=production"
+                )
+
+            dev_only_hosts = {
+                "localhost",
+                "127.0.0.1",
+                "testserver",
+                "host.docker.internal",
+            }
+            if (
+                not hosts
+                or any(h == "*" for h in hosts)
+                or any(h.lower() == "testserver" for h in hosts)
+                or all(h.lower() in dev_only_hosts for h in hosts)
+            ):
+                raise ValueError(
+                    "ALLOWED_HOSTS must contain explicit non-development hostnames when APP_ENV=production"
+                )
+
+            if not self.METRICS_AUTH_TOKEN.strip():
+                raise ValueError(
+                    "METRICS_AUTH_TOKEN must be set when APP_ENV=production"
+                )
+
+            if not origins:
+                raise ValueError(
+                    "ALLOWED_ORIGINS must be configured when APP_ENV=production"
+                )
+            if all(
+                (urlsplit(o).hostname or "").lower() in {"localhost", "127.0.0.1"}
+                for o in origins
+            ):
+                raise ValueError(
+                    "ALLOWED_ORIGINS cannot fall back to localhost-only origins when APP_ENV=production"
+                )
+        return self
 
     @model_validator(mode="after")
     def _validate_celery_timeouts(self) -> "Settings":
