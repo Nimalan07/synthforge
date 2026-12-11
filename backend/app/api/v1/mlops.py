@@ -1,5 +1,6 @@
+import base64
 from typing import Any
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from uuid import UUID
 
 import redis
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import ADMIN_ROLES, READ_ROLES, get_current_user
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.redis_client import get_redis_client
 from app.core.tenant import get_user_organization_ids, verify_org_membership
 from app.models import Dataset, OrganizationMember, Project, User
 from app.services.mlflow_tracking.client import get_mlflow_client
@@ -50,14 +52,12 @@ def get_mlops_status(
 
     redis_status = "disconnected"
     try:
-        client = redis.Redis.from_url(
-            settings.CELERY_BROKER_URL,
-            socket_connect_timeout=0.5,
-            socket_timeout=0.5,
-        )
-        if client.ping():
-            redis_status = "connected"
-        client.close()
+        client = get_redis_client(url=settings.CELERY_BROKER_URL, socket_timeout=0.5)
+        try:
+            if client.ping():
+                redis_status = "connected"
+        finally:
+            client.close()
     except Exception:
         redis_status = "disconnected"
 
@@ -72,7 +72,22 @@ def get_mlops_status(
 
     prometheus_reachable = _check_http("http://localhost:9090/-/ready")
     grafana_reachable = _check_http("http://localhost:3001/api/health")
-    mlflow_reachable = _check_http("http://localhost:5000/health", timeout=1.5)
+    mlflow_health_url = f"{settings.MLFLOW_TRACKING_URI.rstrip('/')}/health"
+    if settings.MLFLOW_TRACKING_USERNAME.strip() and settings.MLFLOW_TRACKING_PASSWORD:
+        token = base64.b64encode(
+            f"{settings.MLFLOW_TRACKING_USERNAME.strip()}:{settings.MLFLOW_TRACKING_PASSWORD}".encode("utf-8")
+        ).decode("ascii")
+        try:
+            req = Request(
+                mlflow_health_url,
+                headers={"Authorization": f"Basic {token}"},
+            )
+            with urlopen(req, timeout=1.5) as resp:
+                mlflow_reachable = 200 <= resp.status < 400
+        except Exception:
+            mlflow_reachable = False
+    else:
+        mlflow_reachable = _check_http(mlflow_health_url, timeout=1.5)
 
     return {
         "api": "healthy",
@@ -83,9 +98,9 @@ def get_mlops_status(
         "grafana": "reachable" if grafana_reachable else "unreachable",
         "mlflow": "reachable" if mlflow_reachable else "unreachable",
         "links": {
-            "grafana_dashboard": "http://localhost:3001/d/synthforge-platform-monitoring",
-            "prometheus": "http://localhost:9090",
-            "mlflow": "http://localhost:5000",
+            "grafana_dashboard": "/monitoring",
+            "prometheus": "/monitoring",
+            "mlflow": "/experiments",
         },
     }
 

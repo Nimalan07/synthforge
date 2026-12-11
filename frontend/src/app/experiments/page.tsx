@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ExternalLink, FlaskConical, RefreshCw, Shield } from "lucide-react";
+import { FlaskConical, RefreshCw, Shield } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/dashboard-layout";
 import { api } from "@/lib/api";
 import type { MLflowExperimentRun } from "@/lib/types";
@@ -64,14 +64,9 @@ export default function ExperimentsPage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <a
-              href="http://localhost:5000"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm font-medium text-emerald-400 hover:bg-slate-800"
-            >
-              MLflow UI <ExternalLink className="h-3.5 w-3.5" />
-            </a>
+            <span className="inline-flex items-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-400">
+              Authenticated API View
+            </span>
             <button
               onClick={loadExperiments}
               className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm font-medium text-slate-200 hover:bg-slate-800"
@@ -84,7 +79,7 @@ export default function ExperimentsPage() {
 
         {!available && (
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
-            MLflow tracking server is currently unreachable. Ensure the MLflow container is running on port 5000.
+            MLflow tracking server is currently unreachable through the authenticated backend MLOps API.
           </div>
         )}
 

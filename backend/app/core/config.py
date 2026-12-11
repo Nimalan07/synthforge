@@ -1,5 +1,7 @@
+import hmac
+import ipaddress
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,6 +17,116 @@ from synthforge_engine.ingestion.limits import (
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
+_DEV_ONLY_PASSWORD = "synthforge_dev_only"
+
+
+def _validate_production_database_url(db_url: str) -> None:
+    try:
+        parsed = urlsplit(db_url.strip())
+    except ValueError as exc:
+        raise ValueError("DATABASE_URL is malformed") from exc
+    if not parsed.scheme or not parsed.hostname:
+        raise ValueError("DATABASE_URL must include a valid scheme and host")
+    raw_password = parsed.password
+    password = unquote(raw_password).strip() if raw_password is not None else ""
+    if not password:
+        raise ValueError(
+            "DATABASE_URL must include an explicit password when APP_ENV=production"
+        )
+    if password == _DEV_ONLY_PASSWORD:
+        raise ValueError(
+            "DATABASE_URL must not use the development fallback password when APP_ENV=production"
+        )
+
+
+def _validate_production_mlflow_settings(
+    tracking_uri: str,
+    backend_store_uri: str,
+    username: str,
+    password: str,
+) -> None:
+    try:
+        parsed_uri = urlsplit(tracking_uri.strip())
+    except ValueError as exc:
+        raise ValueError("MLFLOW_TRACKING_URI is malformed") from exc
+    if parsed_uri.scheme.lower() not in {"http", "https"} or not parsed_uri.hostname:
+        raise ValueError(
+            "MLFLOW_TRACKING_URI must use http:// or https:// with a valid host when APP_ENV=production"
+        )
+    if parsed_uri.hostname.lower() in {"localhost", "127.0.0.1"}:
+        raise ValueError(
+            "MLFLOW_TRACKING_URI cannot target localhost when APP_ENV=production"
+        )
+
+    try:
+        parsed_store = urlsplit(backend_store_uri.strip())
+    except ValueError as exc:
+        raise ValueError("MLFLOW_BACKEND_STORE_URI is malformed") from exc
+    if parsed_store.scheme.lower() not in {
+        "postgresql",
+        "postgresql+psycopg",
+        "postgresql+psycopg2",
+    }:
+        raise ValueError(
+            "MLFLOW_BACKEND_STORE_URI must use PostgreSQL (never SQLite) when APP_ENV=production"
+        )
+    if not parsed_store.hostname:
+        raise ValueError(
+            "MLFLOW_BACKEND_STORE_URI must include a valid host when APP_ENV=production"
+        )
+    store_pw = unquote(parsed_store.password).strip() if parsed_store.password else ""
+    if not store_pw:
+        raise ValueError(
+            "MLFLOW_BACKEND_STORE_URI must include an explicit password when APP_ENV=production"
+        )
+    if store_pw == _DEV_ONLY_PASSWORD:
+        raise ValueError(
+            "MLFLOW_BACKEND_STORE_URI must not use the development fallback password when APP_ENV=production"
+        )
+
+    clean_user = username.strip()
+    clean_pass = password.strip()
+    if not clean_user or not clean_pass:
+        raise ValueError(
+            "MLFLOW_TRACKING_USERNAME and MLFLOW_TRACKING_PASSWORD must be set when APP_ENV=production"
+        )
+    if clean_pass == _DEV_ONLY_PASSWORD or clean_user.startswith("CHANGE_ME") or clean_pass.startswith("CHANGE_ME"):
+        raise ValueError(
+            "MLFLOW_TRACKING_USERNAME and MLFLOW_TRACKING_PASSWORD must not use development or placeholder values when APP_ENV=production"
+        )
+
+
+def _validate_production_redis_url(redis_url: str, field_name: str) -> str:
+    try:
+        parsed = urlsplit(redis_url.strip())
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"{field_name} is malformed") from exc
+
+    if parsed.scheme.lower() not in {"redis", "rediss"}:
+        raise ValueError(f"{field_name} must use the redis:// or rediss:// scheme")
+    if not parsed.hostname:
+        raise ValueError(f"{field_name} must include a valid host")
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError(f"{field_name} port must be between 1 and 65535")
+
+    db_segment = parsed.path.lstrip("/")
+    if db_segment and (not db_segment.isdigit() or int(db_segment) < 0):
+        raise ValueError(f"{field_name} database index must be a non-negative integer")
+
+    raw_password = parsed.password
+    password = unquote(raw_password) if raw_password is not None else ""
+    if not password.strip():
+        raise ValueError(
+            f"{field_name} must include an explicit password when APP_ENV=production"
+        )
+    if password == _DEV_ONLY_PASSWORD:
+        raise ValueError(
+            f"{field_name} must not use the development fallback password when APP_ENV=production"
+        )
+    return password
+
+
 class Settings(BaseSettings):
     APP_NAME: str = "SYNTHFORGE"
     APP_ENV: str = "development"
@@ -22,6 +134,7 @@ class Settings(BaseSettings):
         "postgresql+psycopg://synthforge:"
         "synthforge_dev_only@localhost:5433/synthforge_db"
     )
+    REDIS_PASSWORD: str | None = None
     REDIS_URL: str = "redis://localhost:6379/0"
     STORAGE_BACKEND: str = "local"
     STORAGE_PATH: str = "storage"
@@ -32,7 +145,10 @@ class Settings(BaseSettings):
     MAX_DATASET_CELLS: int = DEFAULT_MAX_DATASET_CELLS
     MAX_CSV_FIELD_SIZE_BYTES: int = DEFAULT_MAX_CSV_FIELD_SIZE_BYTES
     MLFLOW_TRACKING_URI: str = "http://localhost:5000"
+    MLFLOW_BACKEND_STORE_URI: str = "sqlite:////mlflow/mlflow.db"
     MLFLOW_EXPERIMENT_NAME: str = "synthforge"
+    MLFLOW_TRACKING_USERNAME: str = ""
+    MLFLOW_TRACKING_PASSWORD: str = ""
     CELERY_BROKER_URL: str = "redis://localhost:6379/0"
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/1"
     CELERY_TASK_SOFT_TIME_LIMIT: int = 1800
@@ -69,6 +185,7 @@ class Settings(BaseSettings):
         "testserver",
         "host.docker.internal",
     ]
+    TRUSTED_PROXY_CIDRS: list[str] = []
     METRICS_AUTH_TOKEN: str = ""
 
     @property
@@ -100,6 +217,23 @@ class Settings(BaseSettings):
 
         hosts = [host.strip() for host in self.ALLOWED_HOSTS if host and host.strip()]
 
+        parsed_proxy_nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for raw_cidr in self.TRUSTED_PROXY_CIDRS:
+            cidr = (raw_cidr or "").strip()
+            if not cidr:
+                continue
+            try:
+                net = ipaddress.ip_network(cidr, strict=False)
+            except ValueError as exc:
+                raise ValueError(
+                    "TRUSTED_PROXY_CIDRS must contain valid IP addresses or CIDR ranges"
+                ) from exc
+            if net.prefixlen == 0:
+                raise ValueError(
+                    "TRUSTED_PROXY_CIDRS cannot trust wildcard 0.0.0.0/0 or ::/0 networks"
+                )
+            parsed_proxy_nets.append(net)
+
         if self.APP_ENV.strip().lower() == "production":
             secret = self.JWT_SECRET_KEY.strip()
             if (
@@ -130,10 +264,50 @@ class Settings(BaseSettings):
                     "ALLOWED_HOSTS must contain explicit non-development hostnames when APP_ENV=production"
                 )
 
+            if not parsed_proxy_nets:
+                raise ValueError(
+                    "TRUSTED_PROXY_CIDRS must be explicitly configured when APP_ENV=production"
+                )
+
             if not self.METRICS_AUTH_TOKEN.strip():
                 raise ValueError(
                     "METRICS_AUTH_TOKEN must be set when APP_ENV=production"
                 )
+
+            _validate_production_database_url(self.DATABASE_URL)
+            _validate_production_mlflow_settings(
+                self.MLFLOW_TRACKING_URI,
+                self.MLFLOW_BACKEND_STORE_URI,
+                self.MLFLOW_TRACKING_USERNAME,
+                self.MLFLOW_TRACKING_PASSWORD,
+            )
+            redis_url_pw = _validate_production_redis_url(self.REDIS_URL, "REDIS_URL")
+            broker_url_pw = _validate_production_redis_url(
+                self.CELERY_BROKER_URL, "CELERY_BROKER_URL"
+            )
+            backend_url_pw = _validate_production_redis_url(
+                self.CELERY_RESULT_BACKEND, "CELERY_RESULT_BACKEND"
+            )
+            if not (
+                hmac.compare_digest(redis_url_pw, broker_url_pw)
+                and hmac.compare_digest(redis_url_pw, backend_url_pw)
+            ):
+                raise ValueError(
+                    "REDIS_URL, CELERY_BROKER_URL, and CELERY_RESULT_BACKEND must use the same Redis password when APP_ENV=production"
+                )
+            if self.REDIS_PASSWORD is not None:
+                if not self.REDIS_PASSWORD.strip():
+                    raise ValueError(
+                        "REDIS_PASSWORD must not be empty when APP_ENV=production"
+                    )
+                if self.REDIS_PASSWORD == _DEV_ONLY_PASSWORD:
+                    raise ValueError(
+                        "REDIS_PASSWORD must not use the development fallback password when APP_ENV=production"
+                    )
+                if not hmac.compare_digest(self.REDIS_PASSWORD, redis_url_pw):
+                    raise ValueError(
+                        "REDIS_PASSWORD must match the decoded password in REDIS_URL, CELERY_BROKER_URL, and CELERY_RESULT_BACKEND when APP_ENV=production"
+                    )
 
             if not origins:
                 raise ValueError(

@@ -15,6 +15,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core.config import settings
 from app.core.database import SessionLocal
+from app.core.redis_client import get_redis_client
 from app.models import BackgroundJob
 
 HTTP_REQUESTS_TOTAL = Counter(
@@ -119,13 +120,11 @@ def refresh_platform_gauges() -> None:
         pass
 
     try:
-        client = redis.Redis.from_url(
-            settings.CELERY_BROKER_URL,
-            socket_connect_timeout=0.5,
-            socket_timeout=0.5,
-        )
-        REDIS_UP.set(1.0 if client.ping() else 0.0)
-        client.close()
+        client = get_redis_client(url=settings.CELERY_BROKER_URL, socket_timeout=0.5)
+        try:
+            REDIS_UP.set(1.0 if client.ping() else 0.0)
+        finally:
+            client.close()
     except Exception:
         REDIS_UP.set(0.0)
 

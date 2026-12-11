@@ -9,6 +9,7 @@ venv/
 .env
 .env.*
 !.env.example
+!.env.production.example
 
 # Next.js
 node_modules/
@@ -32,3 +33,8 @@ artifacts/
 # OS
 .DS_Store
 Thumbs.db
+
+# TLS certificates and private keys
+infra/nginx/certs/*.crt
+infra/nginx/certs/*.key
+infra/nginx/certs/*.pem

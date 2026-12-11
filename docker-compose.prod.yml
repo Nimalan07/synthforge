@@ -2,7 +2,8 @@
 # Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 #
 # Required environment variables (no dev fallbacks):
-#   POSTGRES_PASSWORD, JWT_SECRET_KEY, ALLOWED_HOSTS, ALLOWED_ORIGINS,
+#   POSTGRES_PASSWORD, REDIS_PASSWORD, REDIS_URL, CELERY_BROKER_URL,
+#   CELERY_RESULT_BACKEND, JWT_SECRET_KEY, ALLOWED_HOSTS, ALLOWED_ORIGINS,
 #   METRICS_AUTH_TOKEN, GRAFANA_ADMIN_PASSWORD
 
 networks:
@@ -14,6 +15,7 @@ networks:
 
 volumes:
   storage_data:
+  backup_data:
 
 services:
   postgres:
@@ -23,6 +25,12 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-synthforge_db}
       POSTGRES_USER: ${POSTGRES_USER:-synthforge}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in production}
+      MLFLOW_DB_USER: ${MLFLOW_DB_USER:-mlflow}
+      MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:-}
+      MLFLOW_DB_NAME: ${MLFLOW_DB_NAME:-mlflow_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-mlflow-db.sh:/docker-entrypoint-initdb.d/01-init-mlflow-db.sh:ro
     networks:
       - synthforge_internal
     deploy:
@@ -34,6 +42,34 @@ services:
   redis:
     restart: always
     ports: !reset []
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
+      - --rename-command
+      - FLUSHALL
+      - ""
+      - --rename-command
+      - FLUSHDB
+      - ""
+      - --rename-command
+      - DEBUG
+      - ""
+      - --rename-command
+      - CONFIG
+      - ""
+      - --rename-command
+      - SHUTDOWN
+      - ""
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     networks:
       - synthforge_internal
     deploy:
@@ -43,8 +79,33 @@ services:
           cpus: "0.5"
 
   mlflow:
+    image: !reset ""
+    build:
+      context: .
+      dockerfile: infra/mlflow/Dockerfile
     restart: always
     ports: !reset []
+    command: !reset []
+    environment:
+      MLFLOW_BACKEND_STORE_URI: ${MLFLOW_BACKEND_STORE_URI:?MLFLOW_BACKEND_STORE_URI is required in production}
+      MLFLOW_AUTH_ADMIN_USERNAME: ${MLFLOW_TRACKING_USERNAME:?MLFLOW_TRACKING_USERNAME is required in production}
+      MLFLOW_AUTH_ADMIN_PASSWORD: ${MLFLOW_TRACKING_PASSWORD:?MLFLOW_TRACKING_PASSWORD is required in production}
+      MLFLOW_FLASK_SERVER_SECRET_KEY: ${MLFLOW_FLASK_SERVER_SECRET_KEY:?MLFLOW_FLASK_SERVER_SECRET_KEY is required in production}
+      MLFLOW_DEFAULT_ARTIFACT_ROOT: /mlflow/artifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import base64, os, urllib.request; tok = base64.b64encode((os.environ['MLFLOW_AUTH_ADMIN_USERNAME'] + ':' + os.environ['MLFLOW_AUTH_ADMIN_PASSWORD']).encode()).decode(); req = urllib.request.Request('http://127.0.0.1:5000/health', headers={'Authorization': 'Basic ' + tok}); urllib.request.urlopen(req, timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     networks:
       - synthforge_internal
     deploy:
@@ -79,6 +140,75 @@ services:
           memory: 512M
           cpus: "0.5"
 
+  migrate:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: synthforge-migrate
+    restart: "no"
+    working_dir: /app/backend
+    command: ["python", "/usr/local/bin/migrate.py"]
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-synthforge}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-synthforge_db}
+      BACKUP_ROOT: /backups
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:?BACKUP_ENCRYPTION_KEY is required in production}
+      MIGRATION_ALLOW_WITHOUT_BACKUP: ${MIGRATION_ALLOW_WITHOUT_BACKUP:-false}
+    volumes:
+      - backup_data:/backups:ro
+      - ./infra/backup/migrate.py:/usr/local/bin/migrate.py:ro
+    networks:
+      - synthforge_internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  backup:
+    build:
+      context: .
+      dockerfile: infra/backup/Dockerfile
+    container_name: synthforge-backup
+    restart: always
+    environment:
+      APP_ENV: production
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-synthforge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in production}
+      POSTGRES_DB: ${POSTGRES_DB:-synthforge_db}
+      MLFLOW_DB_NAME: ${MLFLOW_DB_NAME:-mlflow_db}
+      BACKUP_ROOT: /backups
+      STORAGE_PATH: /app/storage
+      MLFLOW_DEFAULT_ARTIFACT_ROOT: /mlflow/artifacts
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:?BACKUP_ENCRYPTION_KEY is required in production}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+      BACKUP_RETENTION_DAILY: ${BACKUP_RETENTION_DAILY:-7}
+      BACKUP_RETENTION_WEEKLY: ${BACKUP_RETENTION_WEEKLY:-4}
+      BACKUP_RETENTION_MONTHLY: ${BACKUP_RETENTION_MONTHLY:-6}
+    volumes:
+      - backup_data:/backups
+      - storage_data:/app/storage:ro
+      - mlflow_data:/mlflow:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /backups/.status.json || pg_isready -h postgres -U $${PGUSER}"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - synthforge_internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
+
   api:
     build:
       context: .
@@ -90,20 +220,24 @@ services:
       APP_NAME: ${APP_NAME:-SYNTHFORGE}
       APP_ENV: production
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-synthforge}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-synthforge_db}
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required in production}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:?CELERY_BROKER_URL is required in production}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:?CELERY_RESULT_BACKEND is required in production}
       STORAGE_BACKEND: local
       STORAGE_PATH: /app/storage
       MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_BACKEND_STORE_URI: ${MLFLOW_BACKEND_STORE_URI:?MLFLOW_BACKEND_STORE_URI is required in production}
       MLFLOW_EXPERIMENT_NAME: ${MLFLOW_EXPERIMENT_NAME:-synthforge}
+      MLFLOW_TRACKING_USERNAME: ${MLFLOW_TRACKING_USERNAME:?MLFLOW_TRACKING_USERNAME is required in production}
+      MLFLOW_TRACKING_PASSWORD: ${MLFLOW_TRACKING_PASSWORD:?MLFLOW_TRACKING_PASSWORD is required in production}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required in production}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:?ALLOWED_HOSTS is required in production}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS is required in production}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:?TRUSTED_PROXY_CIDRS is required in production}
       METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:?METRICS_AUTH_TOKEN is required in production}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-    ports:
-      - "${API_BIND_IP:-127.0.0.1}:8000:8000"
+    ports: !reset []
     volumes:
       - storage_data:/app/storage
     networks:
@@ -114,6 +248,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     deploy:
       resources:
         limits:
@@ -125,13 +261,12 @@ services:
       context: .
       dockerfile: frontend/Dockerfile
       args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
     container_name: synthforge-frontend
     restart: always
     environment:
       NODE_ENV: production
-    ports:
-      - "${FRONTEND_BIND_IP:-127.0.0.1}:3000:3000"
+    ports: !reset []
     networks:
       - synthforge_app
     depends_on:
@@ -141,6 +276,32 @@ services:
         limits:
           memory: 512M
           cpus: "1.0"
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: synthforge-nginx
+    restart: always
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${TLS_CERTS_DIR:-./infra/nginx/certs}:/etc/nginx/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/nginx-health | grep -q ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - synthforge_app
+    depends_on:
+      - api
+      - frontend
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
 
   worker-cpu:
     image: !reset ""
@@ -155,21 +316,33 @@ services:
     environment:
       APP_ENV: production
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-synthforge}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-synthforge_db}
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required in production}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:?CELERY_BROKER_URL is required in production}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:?CELERY_RESULT_BACKEND is required in production}
       STORAGE_BACKEND: local
       STORAGE_PATH: /app/storage
       MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_BACKEND_STORE_URI: ${MLFLOW_BACKEND_STORE_URI:?MLFLOW_BACKEND_STORE_URI is required in production}
+      MLFLOW_TRACKING_USERNAME: ${MLFLOW_TRACKING_USERNAME:?MLFLOW_TRACKING_USERNAME is required in production}
+      MLFLOW_TRACKING_PASSWORD: ${MLFLOW_TRACKING_PASSWORD:?MLFLOW_TRACKING_PASSWORD is required in production}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required in production}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:?ALLOWED_HOSTS is required in production}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS is required in production}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:?TRUSTED_PROXY_CIDRS is required in production}
       METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:?METRICS_AUTH_TOKEN is required in production}
       CELERY_METRICS_PORT: "9101"
     command: >
       celery -A app.workers.celery_app:celery_app worker
       --loglevel=INFO --pool=${CELERY_WORKER_POOL:-prefork}
       --concurrency=${CELERY_CPU_CONCURRENCY:-2} -Q cpu_synthesis
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - synthforge_internal
     deploy:
@@ -191,21 +364,33 @@ services:
     environment:
       APP_ENV: production
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-synthforge}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-synthforge_db}
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required in production}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:?CELERY_BROKER_URL is required in production}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:?CELERY_RESULT_BACKEND is required in production}
       STORAGE_BACKEND: local
       STORAGE_PATH: /app/storage
       MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_BACKEND_STORE_URI: ${MLFLOW_BACKEND_STORE_URI:?MLFLOW_BACKEND_STORE_URI is required in production}
+      MLFLOW_TRACKING_USERNAME: ${MLFLOW_TRACKING_USERNAME:?MLFLOW_TRACKING_USERNAME is required in production}
+      MLFLOW_TRACKING_PASSWORD: ${MLFLOW_TRACKING_PASSWORD:?MLFLOW_TRACKING_PASSWORD is required in production}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required in production}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:?ALLOWED_HOSTS is required in production}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS is required in production}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:?TRUSTED_PROXY_CIDRS is required in production}
       METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:?METRICS_AUTH_TOKEN is required in production}
       CELERY_METRICS_PORT: "9102"
     command: >
       celery -A app.workers.celery_app:celery_app worker
       --loglevel=INFO --pool=${CELERY_WORKER_POOL:-solo}
       --concurrency=${CELERY_ISOLATED_CONCURRENCY:-1} -Q isolated_training
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - synthforge_internal
     deploy:
@@ -227,21 +412,33 @@ services:
     environment:
       APP_ENV: production
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-synthforge}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-synthforge_db}
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required in production}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:?CELERY_BROKER_URL is required in production}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:?CELERY_RESULT_BACKEND is required in production}
       STORAGE_BACKEND: local
       STORAGE_PATH: /app/storage
       MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_BACKEND_STORE_URI: ${MLFLOW_BACKEND_STORE_URI:?MLFLOW_BACKEND_STORE_URI is required in production}
+      MLFLOW_TRACKING_USERNAME: ${MLFLOW_TRACKING_USERNAME:?MLFLOW_TRACKING_USERNAME is required in production}
+      MLFLOW_TRACKING_PASSWORD: ${MLFLOW_TRACKING_PASSWORD:?MLFLOW_TRACKING_PASSWORD is required in production}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required in production}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:?ALLOWED_HOSTS is required in production}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS is required in production}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:?TRUSTED_PROXY_CIDRS is required in production}
       METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:?METRICS_AUTH_TOKEN is required in production}
       CELERY_METRICS_PORT: "9103"
     command: >
       celery -A app.workers.celery_app:celery_app worker
       --loglevel=INFO --pool=${CELERY_WORKER_POOL:-prefork}
       --concurrency=${CELERY_EVAL_CONCURRENCY:-2} -Q evaluation
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - synthforge_internal
     deploy:
@@ -263,20 +460,32 @@ services:
     environment:
       APP_ENV: production
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-synthforge}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-synthforge_db}
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required in production}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:?CELERY_BROKER_URL is required in production}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:?CELERY_RESULT_BACKEND is required in production}
       STORAGE_BACKEND: local
       STORAGE_PATH: /app/storage
       MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_BACKEND_STORE_URI: ${MLFLOW_BACKEND_STORE_URI:?MLFLOW_BACKEND_STORE_URI is required in production}
+      MLFLOW_TRACKING_USERNAME: ${MLFLOW_TRACKING_USERNAME:?MLFLOW_TRACKING_USERNAME is required in production}
+      MLFLOW_TRACKING_PASSWORD: ${MLFLOW_TRACKING_PASSWORD:?MLFLOW_TRACKING_PASSWORD is required in production}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required in production}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:?ALLOWED_HOSTS is required in production}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS is required in production}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:?TRUSTED_PROXY_CIDRS is required in production}
       METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:?METRICS_AUTH_TOKEN is required in production}
       CELERY_METRICS_PORT: "9104"
     command: >
       celery -A app.workers.celery_app:celery_app worker
       --loglevel=INFO --pool=solo --concurrency=1 -Q maintenance
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - synthforge_internal
     deploy:
@@ -298,16 +507,29 @@ services:
     environment:
       APP_ENV: production
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-synthforge}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-synthforge_db}
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required in production}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:?CELERY_BROKER_URL is required in production}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:?CELERY_RESULT_BACKEND is required in production}
       STORAGE_BACKEND: local
       STORAGE_PATH: /app/storage
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_BACKEND_STORE_URI: ${MLFLOW_BACKEND_STORE_URI:?MLFLOW_BACKEND_STORE_URI is required in production}
+      MLFLOW_TRACKING_USERNAME: ${MLFLOW_TRACKING_USERNAME:?MLFLOW_TRACKING_USERNAME is required in production}
+      MLFLOW_TRACKING_PASSWORD: ${MLFLOW_TRACKING_PASSWORD:?MLFLOW_TRACKING_PASSWORD is required in production}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required in production}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:?ALLOWED_HOSTS is required in production}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS is required in production}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:?TRUSTED_PROXY_CIDRS is required in production}
       METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:?METRICS_AUTH_TOKEN is required in production}
     command: celery -A app.workers.celery_app:celery_app beat --loglevel=INFO
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - synthforge_internal
     deploy:

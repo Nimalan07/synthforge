@@ -210,8 +210,17 @@ def test_auth003_production_rejects_default_and_weak_jwt_secret():
     prod_settings = Settings(
         APP_ENV="production",
         JWT_SECRET_KEY=strong_secret,
+        DATABASE_URL="postgresql+psycopg://synthforge_prod:StrongPgPass123!@postgres:5432/synthforge_db",
+        REDIS_URL="redis://:StrongRedisPass123!@redis:6379/0",
+        CELERY_BROKER_URL="redis://:StrongRedisPass123!@redis:6379/0",
+        CELERY_RESULT_BACKEND="redis://:StrongRedisPass123!@redis:6379/1",
+        MLFLOW_TRACKING_URI="http://mlflow:5000",
+        MLFLOW_BACKEND_STORE_URI="postgresql+psycopg2://mlflow:StrongMlflowPg123!@postgres:5432/mlflow_db",
+        MLFLOW_TRACKING_USERNAME="synthforge_mlflow_svc",
+        MLFLOW_TRACKING_PASSWORD="StrongMlflowPass123!",
         ALLOWED_HOSTS=["api.synthforge.io"],
         ALLOWED_ORIGINS=["https://app.synthforge.io"],
+        TRUSTED_PROXY_CIDRS=["172.16.0.0/12"],
         METRICS_AUTH_TOKEN="metrics-prod-token-123456",
     )
     assert prod_settings.APP_ENV == "production"

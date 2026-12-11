@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
@@ -206,14 +207,12 @@ export default function MonitoringPage() {
                     Experiment tracking for generator configs, fidelity/utility/privacy metrics, and DP accounting.
                   </p>
                 </div>
-                <a
+                <Link
                   href={status.links.mlflow}
-                  target="_blank"
-                  rel="noreferrer"
                   className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300"
                 >
-                  Open MLflow UI <ExternalLink className="h-3.5 w-3.5" />
-                </a>
+                  Open Experiments View <ExternalLink className="h-3.5 w-3.5" />
+                </Link>
               </div>
             </div>
 

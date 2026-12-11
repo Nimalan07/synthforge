@@ -1,4 +1,5 @@
 import hashlib
+import ipaddress
 import logging
 import unicodedata
 
@@ -35,11 +36,65 @@ def normalize_email_identifier(email: str) -> str:
     return _hash_identifier(normalized)
 
 
+def _trusted_proxy_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for raw_cidr in settings.TRUSTED_PROXY_CIDRS:
+        cidr = (raw_cidr or "").strip()
+        if not cidr:
+            continue
+        try:
+            net = ipaddress.ip_network(cidr, strict=False)
+            if net.prefixlen > 0:
+                nets.append(net)
+        except ValueError:
+            continue
+    return nets
+
+
+def _is_trusted_proxy(
+    ip_str: str,
+    trusted_nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network],
+) -> bool:
+    if not trusted_nets:
+        return False
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return any(addr in net for net in trusted_nets)
+
+
 def extract_client_ip(request: Request) -> str:
-    """Extract direct client IP without trusting unverified X-Forwarded-For headers."""
-    if request.client and request.client.host:
-        return request.client.host.strip()
-    return "unknown"
+    """Extract client IP, trusting forwarding headers only from configured proxy CIDRs."""
+    peer_ip = request.client.host.strip() if request.client and request.client.host else ""
+    if not peer_ip:
+        return "unknown"
+
+    trusted_nets = _trusted_proxy_networks()
+    if not _is_trusted_proxy(peer_ip, trusted_nets):
+        return peer_ip
+
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        # Walk right-to-left and pick the rightmost valid IP not belonging to a trusted proxy.
+        hops = [part.strip() for part in xff.split(",") if part.strip()]
+        for hop in reversed(hops):
+            try:
+                ipaddress.ip_address(hop)
+            except ValueError:
+                continue
+            if not _is_trusted_proxy(hop, trusted_nets):
+                return hop
+
+    x_real_ip = request.headers.get("x-real-ip", "").strip()
+    if x_real_ip:
+        try:
+            ipaddress.ip_address(x_real_ip)
+            return x_real_ip
+        except ValueError:
+            pass
+
+    return peer_ip
 
 
 def _consume_limit(
