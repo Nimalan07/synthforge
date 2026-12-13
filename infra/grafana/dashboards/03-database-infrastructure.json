@@ -1,0 +1,45 @@
+{
+  "uid": "synthforge-db-infra",
+  "title": "SYNTHFORGE - 03 Database & Infrastructure",
+  "tags": ["synthforge", "postgres", "redis", "storage"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "DB Pool Checked-Out Connections",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "synthforge_db_pool_checked_out", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}},
+        {"expr": "synthforge_db_pool_overflow", "refId": "B", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Redis Memory & Connected Clients",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "synthforge_redis_memory_bytes", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}},
+        {"expr": "synthforge_redis_connected_clients", "refId": "B", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Storage Free Bytes",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "targets": [{"expr": "synthforge_storage_free_bytes", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}]
+    },
+    {
+      "id": 4,
+      "title": "Storage Used Bytes",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "targets": [{"expr": "synthforge_storage_used_bytes", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}]
+    }
+  ]
+}

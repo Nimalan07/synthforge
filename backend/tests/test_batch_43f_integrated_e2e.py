@@ -5,9 +5,11 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import time
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, OpenerDirector, Request, build_opener, urlopen
@@ -250,7 +252,7 @@ def test_live_nginx_https_e2e_auth_cookies_csrf_and_csp(tmp_path):
 
         # Run Alembic migrations against the ephemeral E2E Postgres DB
         mig = subprocess.run(
-            [str(BACKEND_DIR / "venv" / "Scripts" / "alembic.exe"), "upgrade", "head"],
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
             cwd=str(BACKEND_DIR),
             env=api_env,
             capture_output=True,
@@ -262,7 +264,7 @@ def test_live_nginx_https_e2e_auth_cookies_csrf_and_csp(tmp_path):
         # Start FastAPI
         api_proc = subprocess.Popen(
             [
-                str(BACKEND_DIR / "venv" / "Scripts" / "python.exe"),
+                sys.executable,
                 "-m",
                 "uvicorn",
                 "app.main:app",
@@ -278,10 +280,23 @@ def test_live_nginx_https_e2e_auth_cookies_csrf_and_csp(tmp_path):
             text=True,
         )
 
-        # Start Next.js production server
+        # Start Next.js production standalone server
+        standalone_server = FRONTEND_DIR / ".next" / "standalone" / "server.js"
+        if not standalone_server.exists():
+            pytest.fail("Next.js standalone server not found; run npm run build in frontend first")
+        node_bin = shutil.which("node") or shutil.which("node.exe")
+        if not node_bin:
+            pytest.fail("Node.js runtime not found in PATH")
+        static_src = FRONTEND_DIR / ".next" / "static"
+        static_dst = standalone_server.parent / ".next" / "static"
+        if static_src.exists() and not static_dst.exists():
+            shutil.copytree(static_src, static_dst, dirs_exist_ok=True)
+        fe_env = os.environ.copy()
+        fe_env.update({"PORT": str(fe_port), "HOSTNAME": "0.0.0.0", "NODE_ENV": "production"})
         fe_proc = subprocess.Popen(
-            ["npx.cmd", "next", "start", "-H", "0.0.0.0", "-p", str(fe_port)],
-            cwd=str(FRONTEND_DIR),
+            [node_bin, str(standalone_server)],
+            cwd=str(standalone_server.parent),
+            env=fe_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,

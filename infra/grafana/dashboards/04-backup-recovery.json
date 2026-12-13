@@ -1,0 +1,46 @@
+{
+  "uid": "synthforge-backup-recovery",
+  "title": "SYNTHFORGE - 04 Backup & Recovery",
+  "tags": ["synthforge", "backup", "recovery"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Last Backup Status (1=OK, 0=Failed)",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "targets": [{"expr": "synthforge_backup_last_status", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}]
+    },
+    {
+      "id": 2,
+      "title": "Hours Since Last Successful Backup",
+      "type": "stat",
+      "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "targets": [{"expr": "(time() - synthforge_backup_last_success_timestamp_seconds) / 3600", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}]
+    },
+    {
+      "id": 3,
+      "title": "Last Backup Duration (s)",
+      "type": "stat",
+      "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "targets": [{"expr": "synthforge_backup_duration_seconds", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}]
+    },
+    {
+      "id": 4,
+      "title": "Backup Low-Disk Warning",
+      "type": "stat",
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "targets": [{"expr": "synthforge_storage_low_disk_warning{volume=\"backup_storage\"}", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}]
+    },
+    {
+      "id": 5,
+      "title": "Backup Volume Free Space (Bytes)",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 4, "w": 24, "h": 8},
+      "targets": [{"expr": "synthforge_storage_free_bytes{volume=\"backup_storage\"}", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}]
+    }
+  ]
+}

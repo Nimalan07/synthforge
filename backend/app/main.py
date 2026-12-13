@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+import logging
 import secrets
 
 from fastapi import FastAPI, HTTPException, Request, status
@@ -27,8 +29,21 @@ from app.api.v1 import (
 )
 from app.core.config import settings
 from app.core.csrf import CSRFMiddleware
+from app.core.database import engine
 from app.core.metrics import PrometheusHTTPMiddleware, metrics_response
 from app.core.security_headers import SecurityHeadersMiddleware
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        logger.info("Shutting down SYNTHFORGE API; disposing database engine pool")
+        engine.dispose()
+
 
 app = FastAPI(
     title="SYNTHFORGE API",
@@ -37,6 +52,7 @@ app = FastAPI(
         "Enterprise Synthetic Data Generation "
         "and Privacy Evaluation Platform"
     ),
+    lifespan=lifespan,
 )
 
 app.add_middleware(PrometheusHTTPMiddleware)

@@ -1,0 +1,365 @@
+name: SYNTHFORGE CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend-tests:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs:
+      - frontend-validation
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: synthforge_db
+          POSTGRES_USER: synthforge
+          POSTGRES_PASSWORD: synthforge_ci_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U synthforge -d synthforge_db"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.13"
+
+      - name: Install backend dependencies (UTF-16LE safe, CPU PyTorch)
+        run: |
+          python -c "from pathlib import Path; raw = Path('backend/requirements.txt').read_bytes(); text = raw.decode('utf-16') if raw.startswith((b'\xff\xfe', b'\xfe\xff')) or b'\x00' in raw else raw.decode('utf-8'); Path('/tmp/requirements.utf8.txt').write_text(text, encoding='utf-8')"
+          python -m pip install --upgrade pip
+          pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch
+          pip install --no-cache-dir -r /tmp/requirements.utf8.txt
+          pip install --no-cache-dir --no-deps ./ml_engine
+
+      - name: Download built frontend standalone artifact
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        with:
+          name: frontend-standalone
+          path: frontend/.next/standalone
+
+      - name: Run full backend test suite
+        working-directory: backend
+        env:
+          APP_ENV: development
+          DATABASE_URL: postgresql+psycopg://synthforge:synthforge_ci_test_password@127.0.0.1:5432/synthforge_db
+          REDIS_URL: redis://127.0.0.1:6379/0
+          CELERY_BROKER_URL: redis://127.0.0.1:6379/0
+          CELERY_RESULT_BACKEND: redis://127.0.0.1:6379/1
+        run: pytest -q
+
+  ml-engine-tests:
+    name: ML Engine Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.13"
+
+      - name: Install ML Engine CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch
+          pip install --no-cache-dir -e ./ml_engine pytest pytest-asyncio
+
+      - name: Run full ML Engine test suite
+        working-directory: ml_engine
+        run: pytest -q
+
+  frontend-validation:
+    name: Frontend Lint, TypeScript & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@cdca7365955ff42e72ea4f32e685e4fb3c8f3a28 # v4.3.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run ESLint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Run TypeScript type check
+        working-directory: frontend
+        run: npx tsc --noEmit
+
+      - name: Run Next.js production build
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_API_URL: /api/v1
+        run: |
+          npm run build
+          mkdir -p .next/standalone/.next
+          cp -r .next/static .next/standalone/.next/static
+          if [ -d public ]; then cp -r public .next/standalone/public; fi
+
+      - name: Upload frontend standalone artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: frontend-standalone
+          path: frontend/.next/standalone
+          retention-days: 1
+
+  migration-validation:
+    name: Alembic Migration Validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: synthforge_mig_ci
+          POSTGRES_USER: synthforge
+          POSTGRES_PASSWORD: synthforge_ci_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U synthforge -d synthforge_mig_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.13"
+
+      - name: Install migration dependencies
+        run: |
+          python -c "from pathlib import Path; raw = Path('backend/requirements.txt').read_bytes(); text = raw.decode('utf-16') if raw.startswith((b'\xff\xfe', b'\xfe\xff')) or b'\x00' in raw else raw.decode('utf-8'); Path('/tmp/requirements.utf8.txt').write_text(text, encoding='utf-8')"
+          python -m pip install --upgrade pip
+          pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch
+          pip install --no-cache-dir -r /tmp/requirements.utf8.txt
+          pip install --no-cache-dir --no-deps ./ml_engine
+
+      - name: Validate Alembic graph and upgrade fresh DB to head
+        working-directory: backend
+        env:
+          APP_ENV: development
+          DATABASE_URL: postgresql+psycopg://synthforge:synthforge_ci_test_password@127.0.0.1:5432/synthforge_mig_ci
+        run: |
+          HEADS=$(alembic heads)
+          echo "Alembic heads: ${HEADS}"
+          echo "${HEADS}" | grep -q "5f1cd9f53b58 (head)"
+          test "$(echo "${HEADS}" | wc -l)" -eq 1
+          alembic upgrade head
+          CURRENT=$(alembic current)
+          echo "Alembic current: ${CURRENT}"
+          echo "${CURRENT}" | grep -q "5f1cd9f53b58 (head)"
+
+  ci-gate:
+    name: CI Quality Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs:
+      - backend-tests
+      - ml-engine-tests
+      - frontend-validation
+      - migration-validation
+      - python-vuln-scan
+      - ml-engine-vuln-scan
+      - npm-vuln-scan
+      - secret-scan
+      - trivy-fs-scan
+      - docker-image-scan
+    if: always()
+    steps:
+      - name: Enforce all required CI checks passed
+        run: |
+          echo "backend-tests: ${{ needs.backend-tests.result }}"
+          echo "ml-engine-tests: ${{ needs.ml-engine-tests.result }}"
+          echo "frontend-validation: ${{ needs.frontend-validation.result }}"
+          echo "migration-validation: ${{ needs.migration-validation.result }}"
+          if [ "${{ needs.backend-tests.result }}" != "success" ] || \
+             [ "${{ needs.ml-engine-tests.result }}" != "success" ] || \
+             [ "${{ needs.frontend-validation.result }}" != "success" ] || \
+             [ "${{ needs.migration-validation.result }}" != "success" ] || \
+             [ "${{ needs.python-vuln-scan.result }}" != "success" ] || \
+             [ "${{ needs.ml-engine-vuln-scan.result }}" != "success" ] || \
+             [ "${{ needs.npm-vuln-scan.result }}" != "success" ] || \
+             [ "${{ needs.secret-scan.result }}" != "success" ] || \
+             [ "${{ needs.trivy-fs-scan.result }}" != "success" ] || \
+             [ "${{ needs.docker-image-scan.result }}" != "success" ]; then
+            echo "One or more required CI or security checks failed." >&2
+            exit 1
+          fi
+
+  python-vuln-scan:
+    name: Python Dependency Scan (pip-audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.13"
+
+      - name: Scan backend and ML Engine dependencies
+        run: |
+          python -c "from pathlib import Path; raw = Path('backend/requirements.txt').read_bytes(); text = raw.decode('utf-16') if raw.startswith((b'\xff\xfe', b'\xfe\xff')) or b'\x00' in raw else raw.decode('utf-8'); Path('/tmp/requirements.utf8.txt').write_text(text, encoding='utf-8')"
+          python -m pip install --upgrade pip
+          pip install --no-cache-dir pip-audit
+          pip-audit -r /tmp/requirements.utf8.txt --disable-pip --no-deps --format columns
+
+  npm-vuln-scan:
+    name: Frontend Dependency Scan (npm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@cdca7365955ff42e72ea4f32e685e4fb3c8f3a28 # v4.3.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Run npm audit on committed lockfile
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts
+          npm audit --omit=dev --audit-level=high
+          npm audit --audit-level=high
+
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full repository history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks secret detection
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/repo:ro" \
+            zricethezav/gitleaks:v8.24.2 \
+            git /repo --config /repo/.gitleaks.toml --no-banner --redact --exit-code 1
+
+  trivy-fs-scan:
+    name: Filesystem Vulnerability Scan (Trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Scan repository manifests with Trivy
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/repo:ro" \
+            aquasec/trivy:0.60.0 \
+            fs /repo/frontend/package-lock.json --scanners vuln --severity HIGH,CRITICAL --exit-code 1
+
+  ml-engine-vuln-scan:
+    name: ML Engine Dependency Scan (pip-audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.13"
+
+      - name: Audit ML Engine dependencies independently
+        run: |
+          set -euo pipefail
+          cp -r ./ml_engine /tmp/ml_engine
+          python -m venv /tmp/ml-audit-venv
+          /tmp/ml-audit-venv/bin/pip install --no-cache-dir --upgrade pip "setuptools>=78.1.1"
+          /tmp/ml-audit-venv/bin/pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch
+          /tmp/ml-audit-venv/bin/pip install --no-cache-dir /tmp/ml_engine pip-audit
+          /tmp/ml-audit-venv/bin/pip-audit --format columns
+
+  docker-image-scan:
+    name: Docker Image Scan (Trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Build production images from exact commit
+        run: |
+          set -euo pipefail
+          TAG="${{ github.sha }}"
+          docker build --build-arg NEXT_PUBLIC_API_URL=/api/v1 -t "synthforge-frontend:${TAG}" -f frontend/Dockerfile .
+          docker build -t "synthforge-backup:${TAG}" -f infra/backup/Dockerfile .
+          docker build -t "synthforge-mlflow:${TAG}" -f infra/mlflow/Dockerfile .
+          docker build -t "synthforge-backend:${TAG}" -f backend/Dockerfile .
+          docker image inspect --format "{{.RepoTags}} {{.Id}} {{.Size}}" \
+            "synthforge-frontend:${TAG}" \
+            "synthforge-backup:${TAG}" \
+            "synthforge-mlflow:${TAG}" \
+            "synthforge-backend:${TAG}"
+
+      - name: Refresh Trivy DB and scan commit-tagged images
+        run: |
+          set -euo pipefail
+          TAG="${{ github.sha }}"
+          docker volume create trivy-ci-cache >/dev/null
+          docker run --rm -v trivy-ci-cache:/root/.cache/trivy \
+            aquasec/trivy:0.60.0 image --download-db-only
+          for svc in synthforge-frontend synthforge-backup synthforge-mlflow synthforge-backend; do
+            img="${svc}:${TAG}"
+            echo "=== Trivy HIGH/CRITICAL report (no --ignore-unfixed): ${img} ==="
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-ci-cache:/root/.cache/trivy \
+              aquasec/trivy:0.60.0 image --scanners vuln --skip-db-update --severity HIGH,CRITICAL "${img}"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-ci-cache:/root/.cache/trivy \
+              aquasec/trivy:0.60.0 image --scanners vuln --skip-db-update --severity CRITICAL --exit-code 1 "${img}"
+          done

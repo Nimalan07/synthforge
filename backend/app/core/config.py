@@ -134,10 +134,19 @@ class Settings(BaseSettings):
         "postgresql+psycopg://synthforge:"
         "synthforge_dev_only@localhost:5433/synthforge_db"
     )
+    DB_POOL_SIZE: int = 4
+    DB_MAX_OVERFLOW: int = 4
+    DB_POOL_TIMEOUT: int = 30
+    DB_POOL_RECYCLE: int = 1800
+    DB_POOL_PRE_PING: bool = True
     REDIS_PASSWORD: str | None = None
     REDIS_URL: str = "redis://localhost:6379/0"
     STORAGE_BACKEND: str = "local"
     STORAGE_PATH: str = "storage"
+    BACKUP_ROOT: str = "backups"
+    STORAGE_LOW_DISK_THRESHOLD_BYTES: int = 1073741824
+    BACKUP_OVERDUE_SECONDS: int = 93600
+    BEAT_MAX_HEARTBEAT_AGE_SECONDS: int = 600
     MAX_UPLOAD_SIZE_MB: int = DEFAULT_MAX_UPLOAD_SIZE_MB
     MAX_DATASET_ROWS: int = DEFAULT_MAX_DATASET_ROWS
     MAX_DATASET_COLUMNS: int = DEFAULT_MAX_DATASET_COLUMNS
@@ -205,9 +214,18 @@ class Settings(BaseSettings):
             "MAX_PARQUET_UNCOMPRESSED_MB",
             "MAX_DATASET_CELLS",
             "MAX_CSV_FIELD_SIZE_BYTES",
+            "DB_POOL_SIZE",
+            "DB_POOL_TIMEOUT",
+            "STORAGE_LOW_DISK_THRESHOLD_BYTES",
+            "BACKUP_OVERDUE_SECONDS",
+            "BEAT_MAX_HEARTBEAT_AGE_SECONDS",
         ):
             if getattr(self, limit_name) <= 0:
                 raise ValueError(f"{limit_name} must be a positive integer")
+        if self.DB_MAX_OVERFLOW < 0:
+            raise ValueError("DB_MAX_OVERFLOW must be >= 0")
+        if self.DB_POOL_RECYCLE < 0:
+            raise ValueError("DB_POOL_RECYCLE must be >= 0")
 
         origins = self.normalized_allowed_origins
         if any(origin == "*" for origin in origins):

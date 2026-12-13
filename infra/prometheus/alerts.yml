@@ -1,0 +1,211 @@
+groups:
+  - name: synthforge_application
+    rules:
+      - alert: SynthforgeApiDown
+        expr: up{job="synthforge-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SYNTHFORGE API scrape target unreachable"
+          description: "Prometheus cannot scrape synthforge-api for > 1m."
+          impact: "API requests and UI backend calls may be failing."
+          action: "Inspect synthforge-api container logs and healthcheck."
+
+      - alert: SynthforgeApiUnready
+        expr: synthforge_api_ready == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SYNTHFORGE API readiness failing"
+          description: "synthforge_api_ready == 0 (PostgreSQL or Redis dependency unhealthy)."
+          impact: "Users receive 503 readiness/auth errors."
+          action: "Check /api/v1/health/ready and PostgreSQL/Redis health."
+
+      - alert: SynthforgeHighHttp5xxRate
+        expr: |
+          (
+            sum(rate(synthforge_http_requests_total{status_code=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(synthforge_http_requests_total[5m])), 0.001)
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High HTTP 5xx error rate (>5%)"
+          description: "More than 5% of API requests returned 5xx over 5 minutes."
+          impact: "Degraded user experience or backend dependency errors."
+          action: "Inspect API logs and database/Redis error counters."
+
+      - alert: SynthforgeHighApiLatency
+        expr: histogram_quantile(0.95, sum(rate(synthforge_http_request_duration_seconds_bucket[5m])) by (le)) > 2.0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High API p95 latency (>2s)"
+          description: "95th percentile HTTP latency exceeded 2 seconds for 5 minutes."
+          impact: "Slow UI responsiveness."
+          action: "Check DB pool wait, CPU load, and slow endpoints."
+
+  - name: synthforge_database_and_redis
+    rules:
+      - alert: SynthforgePostgresDown
+        expr: synthforge_db_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL database unreachable"
+          description: "synthforge_db_up == 0 for > 1m."
+          impact: "All persistence, auth, datasets, and DP accounting fail."
+          action: "Inspect postgres container health and logs."
+
+      - alert: SynthforgeDbPoolExhaustion
+        expr: (synthforge_db_pool_checked_out + synthforge_db_pool_overflow) >= 7
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SQLAlchemy connection pool near exhaustion"
+          description: "Checked-out + overflow DB connections >= 7 per API process."
+          impact: "Incoming API requests may hit pool timeout."
+          action: "Inspect long-running queries and DB_POOL_SIZE/DB_MAX_OVERFLOW."
+
+      - alert: SynthforgeRedisDown
+        expr: synthforge_redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Redis broker/security store unreachable"
+          description: "synthforge_redis_up == 0 for > 1m."
+          impact: "Rate limiting, JWT revocation, and Celery task dispatch fail closed (503)."
+          action: "Inspect redis container health, auth, and memory limits."
+
+  - name: synthforge_celery_and_jobs
+    rules:
+      - alert: SynthforgeCeleryWorkerDown
+        expr: synthforge_celery_workers_up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No Celery workers responding"
+          description: "synthforge_celery_workers_up == 0 for > 2m."
+          impact: "Background synthesis, DP-VAE, evaluation, and maintenance jobs are stalled."
+          action: "Inspect worker-cpu, worker-isolated, worker-eval, and worker-maintenance containers."
+
+      - alert: SynthforgeCeleryQueueBacklog
+        expr: sum(synthforge_celery_queue_depth) > 50
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Celery queue backlog > 50 tasks"
+          description: "Total queued Celery tasks exceeded 50 for 10 minutes."
+          impact: "Increased job wait times."
+          action: "Inspect worker concurrency and active synthesis/evaluation jobs."
+
+      - alert: SynthforgeStaleBackgroundJobs
+        expr: synthforge_stale_jobs > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Stale running background jobs detected"
+          description: "synthforge_stale_jobs > 0 for 5 minutes."
+          impact: "Jobs may have stalled without heartbeat updates."
+          action: "Verify worker-maintenance and celery-beat are healthy."
+
+      - alert: SynthforgeCeleryTaskFailureSpike
+        expr: sum(increase(synthforge_job_failures_total[15m])) >= 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Spike in background job failures (>=5 in 15m)"
+          description: "5 or more background jobs failed within 15 minutes."
+          impact: "Users experiencing synthesis or evaluation failures."
+          action: "Inspect worker logs and dataset/DP job errors."
+
+      - alert: SynthforgeBeatHeartbeatMissing
+        expr: (time() - synthforge_beat_last_heartbeat_timestamp_seconds) > 900 and synthforge_beat_last_heartbeat_timestamp_seconds > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Celery Beat maintenance heartbeat overdue"
+          description: "Last recorded Beat/maintenance heartbeat is older than 15 minutes."
+          impact: "Stale job and DP reservation recovery may not be running."
+          action: "Inspect celery-beat and worker-maintenance containers."
+
+  - name: synthforge_backup_storage_and_mlops
+    rules:
+      - alert: SynthforgeBackupOverdue
+        expr: (time() - synthforge_backup_last_success_timestamp_seconds) > 93600 and synthforge_backup_last_success_timestamp_seconds > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Backup overdue (>26 hours since last success)"
+          description: "No successful backup completed in the past 26 hours."
+          impact: "RPO exceeds 24-hour target."
+          action: "Inspect synthforge-backup container logs and /backups/.status.json."
+
+      - alert: SynthforgeBackupFailed
+        expr: synthforge_backup_last_status == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Latest SYNTHFORGE backup failed"
+          description: "synthforge_backup_last_status == 0."
+          impact: "Recovery point may be stale or missing."
+          action: "Check synthforge-backup logs and verify disk space and DB connectivity."
+
+      - alert: SynthforgeLowBackupDiskSpace
+        expr: synthforge_storage_low_disk_warning{volume="backup_storage"} == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Low disk space on backup volume"
+          description: "Free space on backup_storage is below STORAGE_LOW_DISK_THRESHOLD_BYTES."
+          impact: "Future backups may fail."
+          action: "Review backup retention or expand backup volume."
+
+      - alert: SynthforgeLowAppStorageSpace
+        expr: synthforge_storage_low_disk_warning{volume="app_storage"} == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Low disk space on application storage volume"
+          description: "Free space on app_storage is below STORAGE_LOW_DISK_THRESHOLD_BYTES."
+          impact: "Dataset uploads and synthesis artifacts may fail."
+          action: "Expand storage_data volume or archive old datasets."
+
+      - alert: SynthforgeMlflowUnavailable
+        expr: synthforge_mlflow_up == 0
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "MLflow tracking server unreachable"
+          description: "synthforge_mlflow_up == 0 for > 3m."
+          impact: "Experiment tracking and /api/v1/mlops/experiments degraded; core synthesis continues safely."
+          action: "Inspect synthforge-mlflow container and mlflow_db connectivity."
+
+      - alert: SynthforgeScrapeTargetDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus scrape target down"
+          description: "One or more Prometheus scrape targets reported up == 0."
+          impact: "Partial observability loss."
+          action: "Check target container health and network connectivity."

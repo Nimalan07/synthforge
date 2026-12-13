@@ -21,7 +21,13 @@ RUN pip install --upgrade pip && \
     pip install --no-cache-dir -r /build/backend/requirements.txt
 
 COPY ml_engine /build/ml_engine
-RUN pip install --no-cache-dir --no-deps /build/ml_engine
+RUN pip install --no-cache-dir --no-deps /build/ml_engine && \
+    pip install --no-cache-dir --upgrade \
+    "setuptools>=78.1.1" \
+    "wheel>=0.46.2" \
+    "jaraco.context>=6.1.0" \
+    "urllib3>=2.8.0" \
+    "msgpack>=1.2.3"
 
 
 FROM python:3.13-slim AS runtime
@@ -33,13 +39,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app/backend
 
-RUN groupadd --gid 10001 appuser && \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && \
+    rm -rf /var/lib/apt/lists/* && \
+    rm -rf /usr/local/lib/python3.13/site-packages/pip* /usr/local/bin/pip* && \
+    groupadd --gid 10001 appuser && \
     useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin appuser
 
 COPY --from=builder /opt/venv /opt/venv
 COPY backend /app/backend
 
-RUN mkdir -p /app/storage/datasets /app/storage/preprocessed /app/storage/synthetic /app/storage/dp_synthetic && \
+RUN rm -rf /opt/venv/lib/python3.13/site-packages/pip* /opt/venv/bin/pip* && \
+    mkdir -p /app/storage/datasets /app/storage/preprocessed /app/storage/synthetic /app/storage/dp_synthetic && \
     chown -R appuser:appuser /app
 
 USER appuser

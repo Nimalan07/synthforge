@@ -1,0 +1,71 @@
+{
+  "uid": "synthforge-celery-jobs",
+  "title": "SYNTHFORGE - 02 Celery & Background Jobs",
+  "tags": ["synthforge", "celery", "jobs"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Celery Workers Up",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "targets": [{"expr": "synthforge_celery_workers_up", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}]
+    },
+    {
+      "id": 2,
+      "title": "Active Celery Tasks",
+      "type": "stat",
+      "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "targets": [{"expr": "synthforge_celery_tasks_active", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}]
+    },
+    {
+      "id": 3,
+      "title": "Reserved Celery Tasks",
+      "type": "stat",
+      "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "targets": [{"expr": "synthforge_celery_tasks_reserved", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}]
+    },
+    {
+      "id": 4,
+      "title": "Stale Background Jobs",
+      "type": "stat",
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "targets": [{"expr": "synthforge_stale_jobs", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}]
+    },
+    {
+      "id": 5,
+      "title": "Queue Depth by Celery Queue",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
+      "targets": [{"expr": "synthforge_celery_queue_depth", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}]
+    },
+    {
+      "id": 6,
+      "title": "Jobs by State & Type",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "synthforge_active_jobs", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}},
+        {"expr": "synthforge_queued_jobs", "refId": "B", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}},
+        {"expr": "synthforge_failed_jobs", "refId": "C", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Job Failure Rate (15m)",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 12, "w": 12, "h": 7},
+      "targets": [{"expr": "sum by (job_type, algorithm) (increase(synthforge_job_failures_total[15m]))", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}]
+    },
+    {
+      "id": 8,
+      "title": "Beat Heartbeat Age (s)",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 12, "w": 12, "h": 7},
+      "targets": [{"expr": "time() - synthforge_beat_last_heartbeat_timestamp_seconds", "refId": "A", "datasource": {"type": "prometheus", "uid": "synthforge-prometheus"}}]
+    }
+  ]
+}

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import time
@@ -33,10 +35,22 @@ def test_nextjs_production_csp_headers_nonces_and_script_tags():
     if not standalone_server.exists():
         pytest.fail("Next.js standalone server not found; run npm run build in frontend first")
 
+    node_bin = shutil.which("node") or shutil.which("node.exe")
+    if not node_bin:
+        pytest.fail("Node.js runtime not found in PATH")
+
+    static_src = FRONTEND_DIR / ".next" / "static"
+    static_dst = standalone_server.parent / ".next" / "static"
+    if static_src.exists() and not static_dst.exists():
+        shutil.copytree(static_src, static_dst, dirs_exist_ok=True)
+
     port = _free_port()
+    fe_env = os.environ.copy()
+    fe_env.update({"PORT": str(port), "HOSTNAME": "127.0.0.1", "NODE_ENV": "production"})
     proc = subprocess.Popen(
-        ["npx.cmd", "next", "start", "-p", str(port)],
-        cwd=str(FRONTEND_DIR),
+        [node_bin, str(standalone_server)],
+        cwd=str(standalone_server.parent),
+        env=fe_env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,

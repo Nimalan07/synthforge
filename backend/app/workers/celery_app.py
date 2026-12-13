@@ -1,10 +1,15 @@
+import logging
 import os
 
 from celery import Celery
-from celery.signals import worker_ready
+from celery.signals import worker_ready, worker_shutdown, worker_shutting_down
 from prometheus_client import start_http_server
 
 from app.core.config import settings
+from app.core.database import engine
+
+logger = logging.getLogger(__name__)
+_WORKER_SHUTTING_DOWN = False
 
 celery_app = Celery(
     "synthforge",
@@ -59,3 +64,22 @@ def _start_worker_metrics_server(**kwargs) -> None:
     except OSError:
         # Port already bound in this process
         pass
+
+
+@worker_shutting_down.connect
+def _on_worker_shutting_down(sig=None, how=None, exitcode=None, **kwargs) -> None:
+    """Record graceful shutdown start while preserving acks_late and DP reservations."""
+    global _WORKER_SHUTTING_DOWN
+    _WORKER_SHUTTING_DOWN = True
+    logger.info(
+        "Celery worker shutting down gracefully (signal=%s, how=%s); active acks_late tasks preserved",
+        sig,
+        how,
+    )
+
+
+@worker_shutdown.connect
+def _on_worker_shutdown(**kwargs) -> None:
+    """Dispose SQLAlchemy engine pool on worker shutdown without altering DP reservations."""
+    logger.info("Celery worker shutdown complete; disposing database engine pool")
+    engine.dispose()

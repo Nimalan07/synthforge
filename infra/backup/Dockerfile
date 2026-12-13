@@ -1,6 +1,7 @@
-FROM postgres:17-alpine
+FROM alpine:3.23
 
-RUN apk add --no-cache python3 py3-cryptography \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache postgresql17-client python3 py3-cryptography \
     && addgroup -g 10002 -S backup \
     && adduser -u 10002 -S -G backup backup \
     && mkdir -p /backups /app/storage /mlflow/artifacts \

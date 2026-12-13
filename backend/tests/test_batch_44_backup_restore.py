@@ -139,7 +139,7 @@ def backup_pg_stack(tmp_path_factory):
         env = os.environ.copy()
         env["DATABASE_URL"] = app_db_url
         mig = subprocess.run(
-            [str(BACKEND_DIR / "venv" / "Scripts" / "alembic.exe"), "upgrade", "head"],
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
             cwd=str(BACKEND_DIR),
             env=env,
             capture_output=True,
@@ -657,7 +657,7 @@ def test_encryption_tampering_consistency_and_migration_concurrency(backup_pg_st
             }
         )
         res_concurrent = subprocess.run(
-            [str(BACKEND_DIR / "venv" / "Scripts" / "python.exe"), str(REPO_ROOT / "infra" / "backup" / "migrate.py")],
+            [sys.executable, str(REPO_ROOT / "infra" / "backup" / "migrate.py")],
             cwd=str(BACKEND_DIR),
             env=env,
             capture_output=True,
@@ -695,7 +695,7 @@ def test_lock_prevents_concurrent_backup_and_migration_guard_blocks_without_back
         }
     )
     res_mig = subprocess.run(
-        [str(BACKEND_DIR / "venv" / "Scripts" / "python.exe"), str(REPO_ROOT / "infra" / "backup" / "migrate.py")],
+        [sys.executable, str(REPO_ROOT / "infra" / "backup" / "migrate.py")],
         cwd=str(BACKEND_DIR),
         env=env,
         capture_output=True,

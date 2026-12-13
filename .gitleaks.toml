@@ -1,0 +1,13 @@
+title = "SYNTHFORGE Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Narrowly allowlist synthetic placeholder string in Phase 4.3-F Compose test fixture"
+paths = [
+  '''backend/tests/test_batch_43f_integrated_e2e\.py''',
+]
+regexes = [
+  '''placeholder_prod_secret_key_at_least_32_chars_long''',
+]

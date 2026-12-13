@@ -20,6 +20,8 @@ volumes:
 services:
   postgres:
     restart: always
+    stop_grace_period: 30s
+    command: ["postgres", "-c", "max_connections=150"]
     ports: !reset []
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-synthforge_db}
@@ -116,7 +118,18 @@ services:
 
   prometheus:
     restart: always
+    stop_grace_period: 15s
     ports: !reset []
+    volumes:
+      - ./infra/prometheus/prometheus.prod.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ${METRICS_TOKEN_FILE:-./infra/prometheus/metrics_token.example}:/etc/prometheus/metrics_token:ro
+      - prometheus_data:/prometheus
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/-/ready >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     networks:
       - synthforge_internal
     deploy:
@@ -124,14 +137,22 @@ services:
         limits:
           memory: 512M
           cpus: "0.5"
+        reservations:
+          memory: 128M
 
   grafana:
     restart: always
+    stop_grace_period: 15s
     ports: !reset []
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD is required in production}
       GF_USERS_ALLOW_SIGN_UP: "false"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     networks:
       - synthforge_internal
     deploy:
@@ -139,6 +160,8 @@ services:
         limits:
           memory: 512M
           cpus: "0.5"
+        reservations:
+          memory: 128M
 
   migrate:
     build:
@@ -215,11 +238,18 @@ services:
       dockerfile: backend/Dockerfile
     container_name: synthforge-api
     restart: always
+    stop_grace_period: 30s
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
     environment:
       APP_NAME: ${APP_NAME:-SYNTHFORGE}
       APP_ENV: production
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-synthforge}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-synthforge_db}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-4}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-4}
+      DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
+      DB_POOL_RECYCLE: ${DB_POOL_RECYCLE:-1800}
+      DB_POOL_PRE_PING: "true"
+      BACKUP_ROOT: /backups
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
       REDIS_URL: ${REDIS_URL:?REDIS_URL is required in production}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL:?CELERY_BROKER_URL is required in production}
@@ -240,6 +270,19 @@ services:
     ports: !reset []
     volumes:
       - storage_data:/app/storage
+      - backup_data:/backups:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/live', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
     networks:
       - synthforge_app
       - synthforge_internal
@@ -264,9 +307,16 @@ services:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
     container_name: synthforge-frontend
     restart: always
+    stop_grace_period: 15s
     environment:
       NODE_ENV: production
     ports: !reset []
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
     networks:
       - synthforge_app
     depends_on:
@@ -332,6 +382,23 @@ services:
       TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:?TRUSTED_PROXY_CIDRS is required in production}
       METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:?METRICS_AUTH_TOKEN is required in production}
       CELERY_METRICS_PORT: "9101"
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-4}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-4}
+      DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
+      DB_POOL_RECYCLE: ${DB_POOL_RECYCLE:-1800}
+    stop_grace_period: 120s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/metrics', timeout=3)",
+        ]
+      interval: 20s
+      timeout: 5s
+      start_period: 25s
+      retries: 3
     command: >
       celery -A app.workers.celery_app:celery_app worker
       --loglevel=INFO --pool=${CELERY_WORKER_POOL:-prefork}
@@ -380,6 +447,23 @@ services:
       TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:?TRUSTED_PROXY_CIDRS is required in production}
       METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:?METRICS_AUTH_TOKEN is required in production}
       CELERY_METRICS_PORT: "9102"
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-4}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-4}
+      DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
+      DB_POOL_RECYCLE: ${DB_POOL_RECYCLE:-1800}
+    stop_grace_period: 180s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9102/metrics', timeout=3)",
+        ]
+      interval: 20s
+      timeout: 5s
+      start_period: 25s
+      retries: 3
     command: >
       celery -A app.workers.celery_app:celery_app worker
       --loglevel=INFO --pool=${CELERY_WORKER_POOL:-solo}
@@ -428,6 +512,23 @@ services:
       TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:?TRUSTED_PROXY_CIDRS is required in production}
       METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:?METRICS_AUTH_TOKEN is required in production}
       CELERY_METRICS_PORT: "9103"
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-4}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-4}
+      DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
+      DB_POOL_RECYCLE: ${DB_POOL_RECYCLE:-1800}
+    stop_grace_period: 120s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9103/metrics', timeout=3)",
+        ]
+      interval: 20s
+      timeout: 5s
+      start_period: 25s
+      retries: 3
     command: >
       celery -A app.workers.celery_app:celery_app worker
       --loglevel=INFO --pool=${CELERY_WORKER_POOL:-prefork}
@@ -476,6 +577,23 @@ services:
       TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:?TRUSTED_PROXY_CIDRS is required in production}
       METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:?METRICS_AUTH_TOKEN is required in production}
       CELERY_METRICS_PORT: "9104"
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-4}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-4}
+      DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
+      DB_POOL_RECYCLE: ${DB_POOL_RECYCLE:-1800}
+    stop_grace_period: 30s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9104/metrics', timeout=3)",
+        ]
+      interval: 20s
+      timeout: 5s
+      start_period: 25s
+      retries: 3
     command: >
       celery -A app.workers.celery_app:celery_app worker
       --loglevel=INFO --pool=solo --concurrency=1 -Q maintenance
@@ -523,6 +641,13 @@ services:
       TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:?TRUSTED_PROXY_CIDRS is required in production}
       METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:?METRICS_AUTH_TOKEN is required in production}
     command: celery -A app.workers.celery_app:celery_app beat --loglevel=INFO
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'celery.*beat' >/dev/null"]
+      interval: 20s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
     depends_on:
       postgres:
         condition: service_healthy
