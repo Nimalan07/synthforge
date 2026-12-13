@@ -109,7 +109,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@cdca7365955ff42e72ea4f32e685e4fb3c8f3a28 # v4.3.0
+        uses: actions/setup-node@cdca7365b2dadb8aad0a33bc7601856ffabcc48e # v4.3.0
         with:
           node-version: "22"
           cache: npm
@@ -246,10 +246,16 @@ jobs:
 
       - name: Scan backend and ML Engine dependencies
         run: |
+          set -euo pipefail
           python -c "from pathlib import Path; raw = Path('backend/requirements.txt').read_bytes(); text = raw.decode('utf-16') if raw.startswith((b'\xff\xfe', b'\xfe\xff')) or b'\x00' in raw else raw.decode('utf-8'); Path('/tmp/requirements.utf8.txt').write_text(text, encoding='utf-8')"
-          python -m pip install --upgrade pip
-          pip install --no-cache-dir pip-audit
-          pip-audit -r /tmp/requirements.utf8.txt --disable-pip --no-deps --format columns
+          cp -r ./ml_engine /tmp/ml_engine
+          python -m venv /tmp/py-audit-venv
+          /tmp/py-audit-venv/bin/pip install --no-cache-dir --upgrade pip "setuptools>=78.1.1"
+          /tmp/py-audit-venv/bin/pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch
+          /tmp/py-audit-venv/bin/pip install --no-cache-dir -r /tmp/requirements.utf8.txt
+          /tmp/py-audit-venv/bin/pip install --no-cache-dir --no-deps /tmp/ml_engine
+          /tmp/py-audit-venv/bin/pip install --no-cache-dir pip-audit
+          /tmp/py-audit-venv/bin/pip-audit --format columns
 
   npm-vuln-scan:
     name: Frontend Dependency Scan (npm audit)
@@ -260,7 +266,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@cdca7365955ff42e72ea4f32e685e4fb3c8f3a28 # v4.3.0
+        uses: actions/setup-node@cdca7365b2dadb8aad0a33bc7601856ffabcc48e # v4.3.0
         with:
           node-version: "22"
           cache: npm
