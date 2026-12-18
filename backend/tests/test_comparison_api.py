@@ -26,8 +26,10 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setattr(dataset_manager, "storage", temp_storage)
     monkeypatch.setattr(datasets_api, "storage", temp_storage)
     monkeypatch.setattr(synthesis_service, "storage", temp_storage)
+    monkeypatch.setattr(synthesis_service, "log_synthesis_run", lambda payload: None)
     monkeypatch.setattr(evaluation_service, "storage", temp_storage)
     monkeypatch.setattr(utility_service, "storage", temp_storage)
+    monkeypatch.setattr(utility_service, "log_evaluation_metrics", lambda run_id, metrics: None)
     monkeypatch.setattr(privacy_service, "storage", temp_storage)
     return TestClient(app)
 

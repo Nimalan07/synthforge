@@ -78,6 +78,7 @@ def dp_async_env(tmp_path, monkeypatch):
     monkeypatch.setattr(datasets_api, "storage", temp_storage)
     monkeypatch.setattr(jobs_api, "storage", temp_storage)
     monkeypatch.setattr(dp_synthesis_service, "storage", temp_storage)
+    monkeypatch.setattr(dp_synthesis_service, "log_dp_synthesis_run", lambda payload: None)
 
     client = TestClient(app)
     suffix = uuid.uuid4().hex[:8]
