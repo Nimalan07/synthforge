@@ -38,3 +38,6 @@ Thumbs.db
 infra/nginx/certs/*.crt
 infra/nginx/certs/*.key
 infra/nginx/certs/*.pem
+
+# Staging/production metrics bearer token
+infra/prometheus/metrics_token
