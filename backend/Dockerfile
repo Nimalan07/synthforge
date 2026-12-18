@@ -42,15 +42,18 @@ WORKDIR /app/backend
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && \
     rm -rf /var/lib/apt/lists/* && \
     rm -rf /usr/local/lib/python3.13/site-packages/pip* /usr/local/bin/pip* && \
+    groupadd --gid 10005 synthforge-storage && \
     groupadd --gid 10001 appuser && \
-    useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin appuser
+    useradd --uid 10001 --gid 10001 --groups synthforge-storage --create-home --shell /usr/sbin/nologin appuser
 
 COPY --from=builder /opt/venv /opt/venv
 COPY backend /app/backend
 
 RUN rm -rf /opt/venv/lib/python3.13/site-packages/pip* /opt/venv/bin/pip* && \
     mkdir -p /app/storage/datasets /app/storage/preprocessed /app/storage/synthetic /app/storage/dp_synthetic && \
-    chown -R appuser:appuser /app
+    chown -R appuser:appuser /app && \
+    chown -R appuser:synthforge-storage /app/storage && \
+    chmod 2750 /app/storage /app/storage/datasets /app/storage/preprocessed /app/storage/synthetic /app/storage/dp_synthetic
 
 USER appuser
 
