@@ -4,27 +4,34 @@
 
 ```mermaid
 flowchart LR
-  User["Browser / Next.js 16 (:3000)"] -->|HttpOnly JWT Cookie| API["FastAPI (:8000)"]
-  API --> Auth["JWT + Argon2 + RBAC (tenant.py)"]
-  API --> PG[("PostgreSQL 17 (:5433)")]
-  API --> Storage[("Local Artifact Storage")]
-  API -->|Enqueue job_id| Redis[("Redis 7 (:6379)")]
-  Redis --> Celery["Celery Worker (--pool=solo)"]
-  Celery --> Engine["synthforge_engine (Copula, CTGAN, TVAE, DP-VAE, Eval)"]
-  Celery --> PG
-  Celery --> Storage
-  API & Celery -->|Params & Metrics| MLflow["MLflow (:5000)"]
+  Internet["Client / Browser"] -->|HTTPS 443 TLS 1.2/1.3| Nginx["Nginx Reverse Proxy (:80/:443)"]
+  Nginx -->|/| Web["Next.js 16 (:3000)"]
+  Nginx -->|/api/| API["FastAPI (:8000)"]
+  API --> Auth["JWT + jti Revocation + CSRF + RBAC"]
+  API --> PG[("PostgreSQL 17 (synthforge_db + mlflow_db)")]
+  API --> Storage[("LocalStorage (2750/0640, GID 10005)")]
+  API -->|Enqueue job_id| Redis[("Redis 7 (Auth + AOF)")]
+  Redis --> Workers["4 Celery Queues (cpu, isolated, eval, maintenance) + Beat"]
+  Workers --> Engine["synthforge_engine (Copula, CTGAN, TVAE, DP-VAE, Eval)"]
+  Workers --> PG
+  Workers --> Storage
+  API & Workers -->|Basic Auth| MLflow["MLflow 3.18 (:5000)"]
+  MLflow --> PG
   API -->|LangGraph| Ollama["Local Ollama (qwen3.5:4b :11434)"]
-  Prom["Prometheus (:9090)"] -->|Scrapes /metrics| API
-  Prom -->|Scrapes /metrics| Celery
+  Prom["Prometheus (:9090)"] -->|Bearer /metrics| API
+  Prom -->|Scrape :9101-9104| Workers
   Grafana["Grafana (:3001)"] -->|Queries| Prom
+  Backup["Backup Container (UID 10002, :ro storage)"] -->|AES-256-GCM SFBK01| BackupVol[("Local backup_data")]
+  Backup --> PG
 ```
+
+- **Network Isolation (`docker-compose.prod.yml`)**: Nginx is the sole service publishing host ports (`80`/`443`). `api` and `frontend` sit on `synthforge_app`; `postgres`, `redis`, `mlflow`, `prometheus`, `grafana`, `backup`, `migrate`, and all Celery workers/Beat sit on `synthforge_internal` (`internal: true`).
 
 ---
 
 ## 2. Database Design (ERD)
 
-Managed via Alembic (`head: dafec81f593a`). Project-owned resources resolve their organization through `Project.organization_id`. Organization membership and other organization-level resources are authorized through their corresponding organization relationships.
+Managed via Alembic (`head: 5f1cd9f53b58`). Project-owned resources resolve their organization through `Project.organization_id`. Organization membership and other organization-level resources are authorized through their corresponding organization relationships.
 
 ```mermaid
 erDiagram
@@ -61,8 +68,9 @@ flowchart TD
   Fid & Util & Priv --> Copilot["LangGraph AI Copilot"]
 ```
 
-- **Background Jobs**: `BackgroundJob` stores state in PostgreSQL. Workers claim jobs atomically (`queued -> running`), support `task_reject_on_worker_lost=True`, and provide `recover_stale_running_jobs` for crashed workers.
-- **MLflow Isolation**: Only config, duration, and aggregate metrics are logged — never raw dataset rows.
+- **Background Jobs & Queue Separation**: `BackgroundJob` persists `progress` (`0–100`), `current_stage`, `last_heartbeat_at`, `retry_count`, and DB-backed `idempotency_key` in PostgreSQL. Workloads are routed across four dedicated queues (`cpu_synthesis`, `isolated_training`, `evaluation`, `maintenance`), with Celery Beat scheduling stale-job recovery and DP-VAE execution guarded by PostgreSQL session-level advisory locks.
+- **Storage Security (`LocalStorage`)**: Shared `synthforge-storage` group (`GID 10005`) enforces `2750` directories and `0640` files set prior to atomic `os.replace()` (with same-parent `EXDEV` fallback and cleanup). The `backup` container (`UID 10002`) mounts `/app/storage` read-only (`:ro`).
+- **MLflow Isolation**: Only config, duration, and aggregate metrics are logged — never raw dataset rows. Production MLflow runs with Basic Auth and PostgreSQL (`mlflow_db`).
 
 ---
 
@@ -100,6 +108,7 @@ flowchart TD
 - `backend/app/core/tenant.py` resolves resource ownership from PostgreSQL (`Project.organization_id`) rather than trusting client-supplied `organization_id`.
 - Global list endpoints filter strictly by `get_user_organization_ids(db, current_user.id)`.
 - Last-owner demotion/removal is blocked (`400`).
+- Edge and API protections enforce Redis-backed login/registration rate limiting, `jti` JWT revocation on logout, CSRF (`X-CSRF-Token` + `X-Requested-With`) for cookie-authenticated mutations, `TrustedHostMiddleware`, `TRUSTED_PROXY_CIDRS` validation, and Next.js nonce-based CSP headers.
 
 ---
 
@@ -109,6 +118,7 @@ flowchart TD
 - **DP-VAE** (`dp_vae`) uses Opacus `1.6.0` DP-SGD (`PrivacyEngine`), per-sample gradient clipping, calibrated Gaussian noise, `DPDataLoader` sampling, and RDP accounting (`get_epsilon(delta)`).
 - `DPVAESynthesizer.fit()` rejects `delta >= 1 / N` (minimum sanity bound, not a universal sufficiency proof) and `DPTabularPreprocessor` rejects inverted `numerical_bounds` (`low >= high`) and missing `categorical_vocabularies`.
 - `dp_status` stays `"experimental"` when `secure_mode=False`, and API inputs cannot override `dp_status`, `achieved_epsilon`, or accountant metadata.
+- **Cumulative Privacy Accounting**: Multiple DP releases on the same `DatasetVersion` track `reserved` vs. `released` epsilon, using Opacus RDP replay for compatible runs and conservative sequential fallback when accountant metadata differs.
 
 ---
 
@@ -124,3 +134,14 @@ flowchart TD
 - **Frontend Flow (`frontend/src/lib/types.ts`, `frontend/src/lib/api.ts`, `frontend/src/app/synthesis/page.tsx`, `frontend/src/app/utility/[id]/page.tsx`)**:
   - `synthesis/page.tsx` defaults to `1` split (v2 path) and validates optional split counts (`1–30`) and comma-separated explicit seeds client-side before calling `api.runUtilityEvaluation`.
   - `utility/[id]/page.tsx` renders both legacy v2 runs and optional `repeated_evaluation` summaries (`mean ± std`, heuristic stability badge, win/near-parity rates, paired differences, per-split table, failed splits, and statistical limitations).
+
+---
+
+## 8. Backup, Recovery & Operational Boundaries
+
+- **Encrypted Local Backups (`infra/backup/`)**: Daily automated backups (`backup_data` volume) capture `synthforge_db`, `mlflow_db`, `roles.sql`, `/app/storage`, and `/mlflow/artifacts`, encrypted client-side with `AES-256-GCM` (`PBKDF2-HMAC-SHA256`, 600,000 iterations, `SFBK01` header), SHA-256 verified in staging before atomic promotion, and pruned on a `7 daily / 4 weekly / 6 monthly` schedule (always retaining the latest completed backup).
+- **Pre-Migration & Restore Safety**: `migrate.py` blocks production `alembic upgrade head` unless a verified encrypted backup exists (or `MIGRATION_ALLOW_WITHOUT_BACKUP=true` is explicitly set), and `backup_manager.py restore` validates SHA-256 checksums in a `0700` temp directory before running `pg_restore --single-transaction`.
+- **Documented Scope & Limitations**:
+  - **Local-only backups**: Offsite cloud replication is intentionally excluded from deployment scope.
+  - **Experimental DP-VAE**: Uses `secure_mode=False` (`dp_status="experimental"`).
+  - **Container Base OS CVEs**: Trivy scans show `0 CRITICAL` and `0` Python package vulnerabilities, with `11` distinct unfixed upstream Debian 13 `HIGH` OS CVEs (`47` findings) documented and mitigated via non-root execution, internal network isolation, and PostgreSQL (no SQLite) usage.
