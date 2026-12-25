@@ -9,11 +9,18 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from synthforge_engine.preprocessing import run_preprocessing_file
 
+from app.core.config import settings
+from app.core.demo import ensure_feature_enabled_in_demo
 from app.models import DatasetVersion, PreprocessingRun
 from app.schemas.preprocessing import PreprocessingRequest
-from app.storage.local import LocalStorage
+from app.storage import (
+    ConfiguredStorageProxy,
+    open_storage_path,
+    safe_delete_storage,
+    storage_exists,
+)
 
-storage = LocalStorage()
+storage = ConfiguredStorageProxy()
 
 
 def run_preprocessing_for_version(
@@ -34,8 +41,7 @@ def run_preprocessing_for_version(
             detail="Dataset version not found",
         )
 
-    input_path = storage.get_path(version.storage_key)
-    if not input_path.is_file():
+    if not storage_exists(storage, version.storage_key):
         raise HTTPException(
             status_code=404,
             detail="Stored dataset file not found",
@@ -43,6 +49,8 @@ def run_preprocessing_for_version(
 
     config_dict: dict[str, Any] = payload.model_dump()
     out_fmt = payload.output_format
+    if settings.DEMO_MODE and out_fmt == "parquet":
+        ensure_feature_enabled_in_demo("Parquet preprocessing output")
     storage_key = f"preprocessed/{uuid.uuid4()}.{out_fmt}"
 
     run = PreprocessingRun(
@@ -58,15 +66,18 @@ def run_preprocessing_for_version(
     temp = tempfile.NamedTemporaryFile(suffix=f".{out_fmt}", delete=False)
     temp_path = Path(temp.name)
     temp.close()
+    artifact_saved = False
 
     try:
-        report = run_preprocessing_file(
-            input_path=input_path,
-            output_path=temp_path,
-            config=config_dict,
-            input_format=version.file_format,
-        )
+        with open_storage_path(storage, version.storage_key) as input_path:
+            report = run_preprocessing_file(
+                input_path=input_path,
+                output_path=temp_path,
+                config=config_dict,
+                input_format=version.file_format,
+            )
         storage.save(temp_path, storage_key)
+        artifact_saved = True
 
         run.status = "succeeded"
         run.report = report
@@ -82,7 +93,8 @@ def run_preprocessing_for_version(
         return run
     except Exception as exc:
         db.rollback()
-        storage.delete(storage_key)
+        if artifact_saved:
+            safe_delete_storage(storage, storage_key, context="run_preprocessing_for_version")
         failed_run = db.get(PreprocessingRun, run.id)
         if failed_run is not None:
             failed_run.status = "failed"
@@ -141,11 +153,11 @@ def get_processed_artifact_path(
             status_code=404,
             detail="Processed dataset artifact not available",
         )
-    path = storage.get_path(run.output_storage_key)
-    if not path.is_file():
+    if not storage_exists(storage, run.output_storage_key):
         raise HTTPException(
             status_code=404,
             detail="Stored processed file not found",
         )
+    path = storage.get_path(run.output_storage_key)
     filename = f"preprocessed_{run.id}.{run.output_format or 'parquet'}"
     return path, filename

@@ -3,13 +3,14 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
-import opacus
 from fastapi import HTTPException
-from opacus.accountants import RDPAccountant
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
-from synthforge_engine.differential_privacy import DPConfig, run_dp_synthesis_file
+
+if TYPE_CHECKING:
+    from synthforge_engine.differential_privacy import DPConfig
 
 from app.models import BackgroundJob, DPSynthesisRun, DatasetVersion
 from app.schemas.dp_synthesis import (
@@ -20,9 +21,25 @@ from app.services.mlflow_tracking import (
     DPTrackingPayload,
     log_dp_synthesis_run,
 )
-from app.storage.local import LocalStorage
+from app.storage import (
+    ConfiguredStorageProxy,
+    open_storage_path,
+    safe_delete_storage,
+    storage_exists,
+)
 
-storage = LocalStorage()
+storage = ConfiguredStorageProxy()
+
+
+def _default_run_dp_synthesis_file(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    from synthforge_engine.differential_privacy import (
+        run_dp_synthesis_file as _impl,
+    )
+
+    return _impl(*args, **kwargs)
+
+
+run_dp_synthesis_file: Any = _default_run_dp_synthesis_file
 
 
 class DPExecutionAlreadyOwnedError(RuntimeError):
@@ -227,6 +244,8 @@ def compute_dataset_version_dp_budget(
         and ref_adjacency == "add_remove_one"
         and deltas_match
     ):
+        from opacus.accountants import RDPAccountant
+
         try:
             rdp = RDPAccountant()
             for noise_mult, sample_rate, steps in replay_steps:
@@ -326,7 +345,9 @@ def get_dataset_version_dp_budget(
     return compute_dataset_version_dp_budget(dataset_id, version, db)
 
 
-def _build_dp_config(payload: DPSynthesisRequestPayload) -> DPConfig:
+def _build_dp_config(payload: DPSynthesisRequestPayload) -> "DPConfig":
+    from synthforge_engine.differential_privacy import DPConfig
+
     try:
         return DPConfig(
             num_rows=payload.num_rows,
@@ -367,7 +388,7 @@ def _find_existing_dp_artifact_key(
     )
     for key in candidate_keys:
         try:
-            if storage.get_path(key).is_file():
+            if storage_exists(storage, key):
                 return key, False
         except Exception:
             return None, True
@@ -455,8 +476,7 @@ def reserve_dp_synthesis_run(
             db.rollback()
             return existing, True
 
-    input_path = storage.get_path(version.storage_key)
-    if not input_path.is_file():
+    if not storage_exists(storage, version.storage_key):
         db.rollback()
         raise HTTPException(
             status_code=404,
@@ -573,8 +593,7 @@ def _execute_reserved_dp_synthesis_run_locked(
     if version is None:
         raise HTTPException(status_code=404, detail="Dataset version not found")
 
-    input_path = storage.get_path(version.storage_key)
-    if not input_path.is_file():
+    if not storage_exists(storage, version.storage_key):
         raise HTTPException(status_code=404, detail="Stored dataset file not found")
 
     artifact_key = f"dp_synthetic/{run.id}/dp_synthetic_data.{cfg.output_format}"
@@ -588,12 +607,15 @@ def _execute_reserved_dp_synthesis_run_locked(
         if progress_callback is not None:
             progress_callback(25, "training")
 
-        meta = run_dp_synthesis_file(
-            input_path=input_path,
-            output_path=temp_path,
-            config=cfg,
-            input_format=version.file_format,
-        )
+        import opacus
+
+        with open_storage_path(storage, version.storage_key) as input_path:
+            meta = run_dp_synthesis_file(
+                input_path=input_path,
+                output_path=temp_path,
+                config=cfg,
+                input_format=version.file_format,
+            )
         acct = dict(meta["accountant"])
         actual_eps = float(acct["epsilon"])
         if actual_eps > float(run.requested_epsilon) + 1e-6 or (
@@ -663,7 +685,7 @@ def _execute_reserved_dp_synthesis_run_locked(
     except Exception as exc:
         db.rollback()
         if not artifact_saved:
-            storage.delete(artifact_key)
+            safe_delete_storage(storage, artifact_key, context="dp_synthesis")
         if artifact_saved or release_on_failure:
             failed = db.get(DPSynthesisRun, run.id)
             if failed is not None:
@@ -759,12 +781,12 @@ def get_dp_artifact_path(run_id: uuid.UUID, db: Session) -> tuple[Path, str]:
             status_code=404,
             detail="DP synthetic artifact not available",
         )
-    path = storage.get_path(run.artifact_key)
-    if not path.is_file():
+    if not storage_exists(storage, run.artifact_key):
         raise HTTPException(
             status_code=404,
             detail="Stored DP synthetic file not found",
         )
+    path = storage.get_path(run.artifact_key)
     filename = f"dp_synthetic_{run.id}.{run.artifact_format or 'parquet'}"
     return path, filename
 
@@ -844,7 +866,7 @@ def recover_stale_dp_reservations(
             if found_artifact_key is None:
                 for key in candidate_keys:
                     try:
-                        if storage.get_path(key).is_file():
+                        if storage_exists(storage, key):
                             found_artifact_key = key
                             break
                     except Exception:

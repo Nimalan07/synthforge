@@ -1,8 +1,6 @@
 import json
 from typing import Any
 
-from langchain_core.messages import HumanMessage, SystemMessage
-
 from app.services.copilot.context_schemas import ExperimentContext, FidelityContext
 
 FIDELITY_PRIVACY_CAVEAT = (
@@ -59,6 +57,8 @@ def extract_fidelity_payload(context: ExperimentContext) -> dict[str, Any]:
 
 
 def build_fidelity_prompt(question: str, context: ExperimentContext) -> list:
+    from langchain_core.messages import HumanMessage, SystemMessage
+
     payload = extract_fidelity_payload(context)
     context_block = (
         "VERIFIED FIDELITY CONTEXT:\n```json\n"

@@ -13,15 +13,22 @@ from synthforge_engine.synthesis import (
     run_synthesis_file,
 )
 
+from app.core.config import settings
+from app.core.demo import ensure_feature_enabled_in_demo
 from app.models import DatasetVersion, SynthesisRun
 from app.schemas.synthesis import SynthesisRequestPayload
 from app.services.mlflow_tracking import (
     SynthesisTrackingPayload,
     log_synthesis_run,
 )
-from app.storage.local import LocalStorage
+from app.storage import (
+    ConfiguredStorageProxy,
+    open_storage_path,
+    safe_delete_storage,
+    storage_exists,
+)
 
-storage = LocalStorage()
+storage = ConfiguredStorageProxy()
 
 
 def get_available_algorithms() -> list[dict]:
@@ -46,8 +53,22 @@ def run_synthesis_for_version(
             detail="Dataset version not found",
         )
 
-    input_path = storage.get_path(version.storage_key)
-    if not input_path.is_file():
+    if settings.DEMO_MODE:
+        algo_norm = (payload.algorithm or "").strip().lower()
+        if algo_norm in {"ctgan", "tvae"}:
+            ensure_feature_enabled_in_demo(f"{algo_norm.upper()} synthesis")
+        if payload.output_format == "parquet":
+            ensure_feature_enabled_in_demo("Parquet synthesis output")
+        if payload.num_rows > settings.DEMO_MAX_SYNTHESIS_ROWS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Requested num_rows ({payload.num_rows}) exceeds serverless "
+                    f"demo limit of {settings.DEMO_MAX_SYNTHESIS_ROWS}."
+                ),
+            )
+
+    if not storage_exists(storage, version.storage_key):
         raise HTTPException(
             status_code=404,
             detail="Stored dataset file not found",
@@ -87,15 +108,18 @@ def run_synthesis_for_version(
     )
     temp_path = Path(temp.name)
     temp.close()
+    artifact_saved = False
 
     try:
-        metadata = run_synthesis_file(
-            input_path=input_path,
-            output_path=temp_path,
-            request=engine_request,
-            input_format=version.file_format,
-        )
+        with open_storage_path(storage, version.storage_key) as input_path:
+            metadata = run_synthesis_file(
+                input_path=input_path,
+                output_path=temp_path,
+                request=engine_request,
+                input_format=version.file_format,
+            )
         storage.save(temp_path, artifact_key)
+        artifact_saved = True
 
         completed_at = datetime.now(timezone.utc)
         duration = (completed_at - run.started_at).total_seconds() if run.started_at else 0.0
@@ -128,7 +152,8 @@ def run_synthesis_for_version(
         return run
     except Exception as exc:
         db.rollback()
-        storage.delete(artifact_key)
+        if artifact_saved:
+            safe_delete_storage(storage, artifact_key, context="run_synthesis_for_version")
         failed_run = db.get(SynthesisRun, run.id)
         if failed_run is not None:
             completed_at = datetime.now(timezone.utc)
@@ -180,6 +205,21 @@ def list_synthesis_runs(
             detail="Dataset version not found",
         )
 
+    if settings.DEMO_MODE:
+        algo_norm = (payload.algorithm or "").strip().lower()
+        if algo_norm in {"ctgan", "tvae"}:
+            ensure_feature_enabled_in_demo(f"{algo_norm.upper()} synthesis")
+        if payload.output_format == "parquet":
+            ensure_feature_enabled_in_demo("Parquet synthesis output")
+        if payload.num_rows > settings.DEMO_MAX_SYNTHESIS_ROWS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Requested num_rows ({payload.num_rows}) exceeds serverless "
+                    f"demo limit of {settings.DEMO_MAX_SYNTHESIS_ROWS}."
+                ),
+            )
+
     return db.scalars(
         select(SynthesisRun)
         .where(SynthesisRun.dataset_version_id == version.id)
@@ -207,11 +247,11 @@ def get_synthetic_artifact_path(
             status_code=404,
             detail="Synthetic dataset artifact not available",
         )
-    path = storage.get_path(run.artifact_key)
-    if not path.is_file():
+    if not storage_exists(storage, run.artifact_key):
         raise HTTPException(
             status_code=404,
             detail="Stored synthetic file not found",
         )
+    path = storage.get_path(run.artifact_key)
     filename = f"synthetic_{run.id}.{run.artifact_format or 'parquet'}"
     return path, filename

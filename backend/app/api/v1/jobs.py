@@ -9,6 +9,7 @@ from synthforge_engine.synthesis import SynthesisRequest, build_generator
 
 from app.core.auth import READ_ROLES, WRITE_ROLES, get_current_user
 from app.core.database import get_db
+from app.core.demo import ensure_feature_enabled_in_demo
 from app.core.metrics import JOB_FAILURES_TOTAL, JOBS_TOTAL
 from app.core.tenant import (
     authorize_background_job,
@@ -40,13 +41,36 @@ from app.services.dp_synthesis_service import (
     release_dp_reservation_safely,
     reserve_dp_synthesis_run,
 )
-from app.storage.local import LocalStorage
-from app.workers.tasks.dp_tasks import run_dp_synthesis_job
-from app.workers.tasks.evaluation_tasks import run_evaluation_job
-from app.workers.tasks.synthesis_tasks import run_synthesis_job
+from app.storage import ConfiguredStorageProxy, storage_exists
 
 router = APIRouter(tags=["Jobs"])
-storage = LocalStorage()
+storage = ConfiguredStorageProxy()
+
+
+def __getattr__(name: str):
+    if name == "run_dp_synthesis_job":
+        from app.workers.tasks.dp_tasks import run_dp_synthesis_job
+
+        globals()[name] = run_dp_synthesis_job
+        return run_dp_synthesis_job
+    if name == "run_evaluation_job":
+        from app.workers.tasks.evaluation_tasks import run_evaluation_job
+
+        globals()[name] = run_evaluation_job
+        return run_evaluation_job
+    if name == "run_synthesis_job":
+        from app.workers.tasks.synthesis_tasks import run_synthesis_job
+
+        globals()[name] = run_synthesis_job
+        return run_synthesis_job
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _resolve_task(name: str):
+    task = globals().get(name)
+    if task is not None:
+        return task
+    return __getattr__(name)
 
 
 def _verify_dataset_ownership(
@@ -132,6 +156,7 @@ def submit_synthesis_job(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    ensure_feature_enabled_in_demo("Background synthesis jobs")
     cleaned_key = _normalize_idempotency_key(idempotency_key)
     _, project = authorize_dataset(db, current_user, payload.dataset_id, WRITE_ROLES)
     if (
@@ -153,7 +178,7 @@ def submit_synthesis_job(
     if version is None:
         raise HTTPException(status_code=404, detail="Dataset version not found")
 
-    if not storage.get_path(version.storage_key).is_file():
+    if not storage_exists(storage, version.storage_key):
         raise HTTPException(status_code=404, detail="Stored dataset file not found")
 
     syn_payload = SynthesisRequestPayload(
@@ -236,12 +261,13 @@ def submit_synthesis_job(
         use_gpu = syn_payload.algorithm in {"ctgan", "tvae"} and bool(
             (syn_payload.parameters or {}).get("enable_gpu", False)
         )
+        synthesis_task = _resolve_task("run_synthesis_job")
         if use_gpu:
-            async_result = run_synthesis_job.apply_async(
+            async_result = synthesis_task.apply_async(
                 args=[str(job.id)], queue="isolated_training"
             )
         else:
-            async_result = run_synthesis_job.delay(str(job.id))
+            async_result = synthesis_task.delay(str(job.id))
         job.celery_task_id = async_result.id
         db.commit()
         db.refresh(job)
@@ -275,6 +301,7 @@ def submit_dp_synthesis_job(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    ensure_feature_enabled_in_demo("Background DP synthesis jobs")
     header_key = _normalize_idempotency_key(idempotency_key)
     body_key = _normalize_idempotency_key(payload.idempotency_key)
     if header_key and body_key and header_key != body_key:
@@ -317,7 +344,9 @@ def submit_dp_synthesis_job(
 
     def _dispatch_dp_job(target_job: BackgroundJob) -> JobSubmitResponse:
         try:
-            async_result = run_dp_synthesis_job.delay(str(target_job.id))
+            async_result = _resolve_task("run_dp_synthesis_job").delay(
+                str(target_job.id)
+            )
             target_job.celery_task_id = async_result.id
             target_job.current_stage = "queued"
             target_job.error_message = None
@@ -433,6 +462,7 @@ def submit_evaluation_job(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    ensure_feature_enabled_in_demo("Background evaluation jobs")
     cleaned_key = _normalize_idempotency_key(idempotency_key)
     syn_run = authorize_synthesis_run(
         db, current_user, payload.synthesis_run_id, WRITE_ROLES
@@ -459,8 +489,8 @@ def submit_evaluation_job(
     resolved_org_id = project.organization_id
 
     if (
-        not storage.get_path(version.storage_key).is_file()
-        or not storage.get_path(syn_run.artifact_key).is_file()
+        not storage_exists(storage, version.storage_key)
+        or not storage_exists(storage, syn_run.artifact_key)
     ):
         raise HTTPException(
             status_code=404,
@@ -534,7 +564,7 @@ def submit_evaluation_job(
     db.refresh(job)
 
     try:
-        async_result = run_evaluation_job.delay(str(job.id))
+        async_result = _resolve_task("run_evaluation_job").delay(str(job.id))
         job.celery_task_id = async_result.id
         db.commit()
         db.refresh(job)
@@ -576,6 +606,7 @@ def list_jobs(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    ensure_feature_enabled_in_demo("Background job listing")
     org_ids = get_user_organization_ids(db, current_user.id)
     if not org_ids:
         return []
@@ -605,6 +636,7 @@ def get_job_status(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    ensure_feature_enabled_in_demo("Background job status")
     job = authorize_background_job(db, current_user, job_id, READ_ROLES)
     if organization_id is not None and job.organization_id != organization_id:
         raise HTTPException(

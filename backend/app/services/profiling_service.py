@@ -8,9 +8,9 @@ from sqlalchemy.orm import Session, selectinload
 from synthforge_engine.profiling import profile_file
 
 from app.models import Dataset, DatasetVersion, ProfilingMetric, ProfilingRun
-from app.storage.local import LocalStorage
+from app.storage import ConfiguredStorageProxy, open_storage_path, storage_exists
 
-storage = LocalStorage()
+storage = ConfiguredStorageProxy()
 
 
 def _build_metric_rows(run_id: uuid.UUID, report: dict[str, Any]) -> list[ProfilingMetric]:
@@ -71,8 +71,7 @@ def run_profiling_for_version(
             detail="Dataset version not found",
         )
 
-    file_path = storage.get_path(version.storage_key)
-    if not file_path.is_file():
+    if not storage_exists(storage, version.storage_key):
         raise HTTPException(
             status_code=404,
             detail="Stored dataset file not found",
@@ -89,7 +88,8 @@ def run_profiling_for_version(
     db.refresh(run)
 
     try:
-        report = profile_file(file_path, file_format=version.file_format)
+        with open_storage_path(storage, version.storage_key) as file_path:
+            report = profile_file(file_path, file_format=version.file_format)
         metrics = _build_metric_rows(run.id, report)
         db.add_all(metrics)
 

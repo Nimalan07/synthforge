@@ -130,6 +130,7 @@ def _validate_production_redis_url(redis_url: str, field_name: str) -> str:
 class Settings(BaseSettings):
     APP_NAME: str = "SYNTHFORGE"
     APP_ENV: str = "development"
+    DEMO_MODE: bool = False
     DATABASE_URL: str = (
         "postgresql+psycopg://synthforge:"
         "synthforge_dev_only@localhost:5433/synthforge_db"
@@ -139,10 +140,17 @@ class Settings(BaseSettings):
     DB_POOL_TIMEOUT: int = 30
     DB_POOL_RECYCLE: int = 1800
     DB_POOL_PRE_PING: bool = True
+    DB_USE_NULL_POOL: bool = False
     REDIS_PASSWORD: str | None = None
     REDIS_URL: str = "redis://localhost:6379/0"
+    REDIS_SOCKET_CONNECT_TIMEOUT: float = 2.0
+    REDIS_SOCKET_TIMEOUT: float = 2.0
     STORAGE_BACKEND: str = "local"
     STORAGE_PATH: str = "storage"
+    SUPABASE_URL: str = ""
+    SUPABASE_SERVICE_ROLE_KEY: str = ""
+    SUPABASE_STORAGE_BUCKET: str = "synthforge-artifacts"
+    SUPABASE_STORAGE_TIMEOUT_SECONDS: float = 15.0
     BACKUP_ROOT: str = "backups"
     STORAGE_LOW_DISK_THRESHOLD_BYTES: int = 1073741824
     BACKUP_OVERDUE_SECONDS: int = 93600
@@ -153,6 +161,11 @@ class Settings(BaseSettings):
     MAX_PARQUET_UNCOMPRESSED_MB: int = DEFAULT_MAX_PARQUET_UNCOMPRESSED_MB
     MAX_DATASET_CELLS: int = DEFAULT_MAX_DATASET_CELLS
     MAX_CSV_FIELD_SIZE_BYTES: int = DEFAULT_MAX_CSV_FIELD_SIZE_BYTES
+    DEMO_MAX_UPLOAD_SIZE_MB: int = 3
+    DEMO_MAX_DATASET_ROWS: int = 10_000
+    DEMO_MAX_DATASET_COLUMNS: int = 50
+    DEMO_MAX_SYNTHESIS_ROWS: int = 10_000
+    DEMO_MAX_UTILITY_SPLITS: int = 3
     MLFLOW_TRACKING_URI: str = "http://localhost:5000"
     MLFLOW_BACKEND_STORE_URI: str = "sqlite:////mlflow/mlflow.db"
     MLFLOW_EXPERIMENT_NAME: str = "synthforge"
@@ -214,6 +227,11 @@ class Settings(BaseSettings):
             "MAX_PARQUET_UNCOMPRESSED_MB",
             "MAX_DATASET_CELLS",
             "MAX_CSV_FIELD_SIZE_BYTES",
+            "DEMO_MAX_UPLOAD_SIZE_MB",
+            "DEMO_MAX_DATASET_ROWS",
+            "DEMO_MAX_DATASET_COLUMNS",
+            "DEMO_MAX_SYNTHESIS_ROWS",
+            "DEMO_MAX_UTILITY_SPLITS",
             "DB_POOL_SIZE",
             "DB_POOL_TIMEOUT",
             "STORAGE_LOW_DISK_THRESHOLD_BYTES",
@@ -226,6 +244,30 @@ class Settings(BaseSettings):
             raise ValueError("DB_MAX_OVERFLOW must be >= 0")
         if self.DB_POOL_RECYCLE < 0:
             raise ValueError("DB_POOL_RECYCLE must be >= 0")
+        if self.REDIS_SOCKET_CONNECT_TIMEOUT <= 0:
+            raise ValueError("REDIS_SOCKET_CONNECT_TIMEOUT must be > 0")
+        if self.REDIS_SOCKET_TIMEOUT <= 0:
+            raise ValueError("REDIS_SOCKET_TIMEOUT must be > 0")
+        if self.SUPABASE_STORAGE_TIMEOUT_SECONDS <= 0:
+            raise ValueError("SUPABASE_STORAGE_TIMEOUT_SECONDS must be > 0")
+
+        backend = self.STORAGE_BACKEND.strip().lower()
+        if backend not in {"local", "supabase"}:
+            raise ValueError("STORAGE_BACKEND must be 'local' or 'supabase'")
+        if backend == "supabase":
+            parsed_sb = urlsplit(self.SUPABASE_URL.strip())
+            if parsed_sb.scheme.lower() not in {"http", "https"} or not parsed_sb.hostname:
+                raise ValueError(
+                    "SUPABASE_URL must be a valid http:// or https:// URL when STORAGE_BACKEND=supabase"
+                )
+            if not self.SUPABASE_SERVICE_ROLE_KEY.strip():
+                raise ValueError(
+                    "SUPABASE_SERVICE_ROLE_KEY must be set when STORAGE_BACKEND=supabase"
+                )
+            if not self.SUPABASE_STORAGE_BUCKET.strip():
+                raise ValueError(
+                    "SUPABASE_STORAGE_BUCKET must be set when STORAGE_BACKEND=supabase"
+                )
 
         origins = self.normalized_allowed_origins
         if any(origin == "*" for origin in origins):
@@ -293,26 +335,27 @@ class Settings(BaseSettings):
                 )
 
             _validate_production_database_url(self.DATABASE_URL)
-            _validate_production_mlflow_settings(
-                self.MLFLOW_TRACKING_URI,
-                self.MLFLOW_BACKEND_STORE_URI,
-                self.MLFLOW_TRACKING_USERNAME,
-                self.MLFLOW_TRACKING_PASSWORD,
-            )
             redis_url_pw = _validate_production_redis_url(self.REDIS_URL, "REDIS_URL")
-            broker_url_pw = _validate_production_redis_url(
-                self.CELERY_BROKER_URL, "CELERY_BROKER_URL"
-            )
-            backend_url_pw = _validate_production_redis_url(
-                self.CELERY_RESULT_BACKEND, "CELERY_RESULT_BACKEND"
-            )
-            if not (
-                hmac.compare_digest(redis_url_pw, broker_url_pw)
-                and hmac.compare_digest(redis_url_pw, backend_url_pw)
-            ):
-                raise ValueError(
-                    "REDIS_URL, CELERY_BROKER_URL, and CELERY_RESULT_BACKEND must use the same Redis password when APP_ENV=production"
+            if not self.DEMO_MODE:
+                _validate_production_mlflow_settings(
+                    self.MLFLOW_TRACKING_URI,
+                    self.MLFLOW_BACKEND_STORE_URI,
+                    self.MLFLOW_TRACKING_USERNAME,
+                    self.MLFLOW_TRACKING_PASSWORD,
                 )
+                broker_url_pw = _validate_production_redis_url(
+                    self.CELERY_BROKER_URL, "CELERY_BROKER_URL"
+                )
+                backend_url_pw = _validate_production_redis_url(
+                    self.CELERY_RESULT_BACKEND, "CELERY_RESULT_BACKEND"
+                )
+                if not (
+                    hmac.compare_digest(redis_url_pw, broker_url_pw)
+                    and hmac.compare_digest(redis_url_pw, backend_url_pw)
+                ):
+                    raise ValueError(
+                        "REDIS_URL, CELERY_BROKER_URL, and CELERY_RESULT_BACKEND must use the same Redis password when APP_ENV=production"
+                    )
             if self.REDIS_PASSWORD is not None:
                 if not self.REDIS_PASSWORD.strip():
                     raise ValueError(

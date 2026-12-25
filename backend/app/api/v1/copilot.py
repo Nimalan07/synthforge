@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import READ_ROLES, get_current_user
 from app.core.database import get_db
+from app.core.demo import ensure_feature_enabled_in_demo
 from app.core.tenant import (
     authorize_dataset,
     authorize_dp_run,
@@ -25,7 +26,6 @@ from app.schemas.copilot import (
 from app.services.copilot.graph import (
     OLLAMA_BASE_URL,
     OLLAMA_MODEL,
-    copilot_graph,
     invoke_copilot,
 )
 
@@ -50,7 +50,12 @@ def get_copilot_health() -> CopilotHealthResponse:
     except Exception:
         ollama_status = "unreachable"
 
-    graph_ready = copilot_graph is not None
+    try:
+        from app.services.copilot.graph import copilot_graph
+
+        graph_ready = copilot_graph is not None
+    except ImportError:
+        graph_ready = False
     overall = (
         "healthy"
         if ollama_status == "reachable" and model_available and graph_ready
@@ -114,6 +119,7 @@ def chat_with_copilot(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> CopilotChatResponse:
+    ensure_feature_enabled_in_demo("AI Copilot chat")
     supplied_org_id: uuid.UUID | None = payload.organization_id
     if supplied_org_id is None and x_organization_id:
         try:

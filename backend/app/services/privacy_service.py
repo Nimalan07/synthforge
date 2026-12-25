@@ -10,9 +10,9 @@ from synthforge_engine.privacy import PrivacyConfig, evaluate_privacy_files
 from app.models import DatasetVersion, PrivacyEvaluationRun, SynthesisRun
 from app.schemas.privacy import PrivacyEvaluationRequest
 from app.services.mlflow_tracking import log_evaluation_metrics
-from app.storage.local import LocalStorage
+from app.storage import ConfiguredStorageProxy, open_storage_path, storage_exists
 
-storage = LocalStorage()
+storage = ConfiguredStorageProxy()
 
 
 def _serialize_privacy(run: PrivacyEvaluationRun) -> dict[str, Any]:
@@ -54,9 +54,10 @@ def run_privacy_evaluation(
     if version is None:
         raise HTTPException(status_code=404, detail="Source dataset version not found")
 
-    real_path = storage.get_path(version.storage_key)
-    syn_path = storage.get_path(syn_run.artifact_key)
-    if not real_path.is_file() or not syn_path.is_file():
+    if (
+        not storage_exists(storage, version.storage_key)
+        or not storage_exists(storage, syn_run.artifact_key)
+    ):
         raise HTTPException(
             status_code=404,
             detail="Dataset artifact file not found on storage",
@@ -85,13 +86,17 @@ def run_privacy_evaluation(
     db.refresh(eval_run)
 
     try:
-        report = evaluate_privacy_files(
-            real_path=real_path,
-            synthetic_path=syn_path,
-            config=cfg,
-            real_format=version.file_format,
-            synthetic_format=syn_run.artifact_format,
-        )
+        with (
+            open_storage_path(storage, version.storage_key) as real_path,
+            open_storage_path(storage, syn_run.artifact_key) as syn_path,
+        ):
+            report = evaluate_privacy_files(
+                real_path=real_path,
+                synthetic_path=syn_path,
+                config=cfg,
+                real_format=version.file_format,
+                synthetic_format=syn_run.artifact_format,
+            )
         eval_run.status = "succeeded"
         eval_run.risk_indicators = report["risk_indicators"]
         eval_run.results = report

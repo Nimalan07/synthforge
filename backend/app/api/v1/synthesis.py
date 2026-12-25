@@ -1,7 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -18,13 +17,14 @@ from app.schemas.synthesis import (
     SynthesisRequestPayload,
     SynthesisRunRead,
 )
+from app.services import synthesis_service
 from app.services.synthesis_service import (
     get_available_algorithms,
     get_synthesis_run,
-    get_synthetic_artifact_path,
     list_synthesis_runs,
     run_synthesis_for_version,
 )
+from app.storage import build_artifact_download_response
 
 router = APIRouter(tags=["Synthesis"])
 
@@ -101,9 +101,16 @@ def download_synthetic_dataset(
     db: Session = Depends(get_db),
 ):
     authorize_synthesis_run(db, current_user, run_id, READ_ROLES)
-    path, filename = get_synthetic_artifact_path(run_id, db)
-    return FileResponse(
-        path=path,
-        filename=filename,
-        media_type="application/octet-stream",
+    run = get_synthesis_run(run_id, db)
+    if run.status != "succeeded" or not run.artifact_key:
+        raise HTTPException(
+            status_code=404,
+            detail="Synthetic dataset artifact not available",
+        )
+    filename = f"synthetic_{run.id}.{run.artifact_format or 'parquet'}"
+    return build_artifact_download_response(
+        synthesis_service.storage,
+        run.artifact_key,
+        filename,
+        "Stored synthetic file not found",
     )

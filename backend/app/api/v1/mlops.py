@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import ADMIN_ROLES, READ_ROLES, get_current_user
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.demo import ensure_feature_enabled_in_demo
 from app.core.redis_client import get_redis_client
 from app.core.tenant import get_user_organization_ids, verify_org_membership
 from app.models import Dataset, OrganizationMember, Project, User
@@ -32,6 +33,7 @@ def get_mlops_status(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    ensure_feature_enabled_in_demo("MLOps / MLflow status")
     admin_membership = db.scalar(
         select(OrganizationMember).where(
             OrganizationMember.user_id == current_user.id,
@@ -121,6 +123,7 @@ def list_mlflow_experiments(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    ensure_feature_enabled_in_demo("MLOps / MLflow experiments")
     if organization_id is not None:
         verify_org_membership(db, current_user, organization_id, READ_ROLES)
         allowed_org_ids = {organization_id}

@@ -7,9 +7,9 @@ from sqlalchemy.orm import Session
 
 from app.models import Dataset, DatasetVersion, Project
 from app.services.dataset.service import inspect_upload
-from app.storage.local import LocalStorage
+from app.storage import ConfiguredStorageProxy, safe_delete_storage
 
-storage = LocalStorage()
+storage = ConfiguredStorageProxy()
 
 
 async def create_dataset(
@@ -28,8 +28,10 @@ async def create_dataset(
     safe_filename = info["sanitized_filename"]
     storage_key = f"datasets/{uuid.uuid4()}.{info['file_format']}"
 
+    saved_remote = False
     try:
         storage.save(info["temp_path"], storage_key)
+        saved_remote = True
 
         dataset = Dataset(
             project_id=project_id,
@@ -61,7 +63,8 @@ async def create_dataset(
         return dataset
     except Exception:
         db.rollback()
-        storage.delete(storage_key)
+        if saved_remote:
+            safe_delete_storage(storage, storage_key, context="create_dataset")
         raise
     finally:
         info["temp_path"].unlink(missing_ok=True)
@@ -83,8 +86,10 @@ async def create_dataset_version(
     safe_filename = info["sanitized_filename"]
     storage_key = f"datasets/{uuid.uuid4()}.{info['file_format']}"
 
+    saved_remote = False
     try:
         storage.save(info["temp_path"], storage_key)
+        saved_remote = True
 
         locked_dataset = db.scalar(
             select(Dataset)
@@ -124,7 +129,8 @@ async def create_dataset_version(
         return version
     except Exception:
         db.rollback()
-        storage.delete(storage_key)
+        if saved_remote:
+            safe_delete_storage(storage, storage_key, context="create_dataset_version")
         raise
     finally:
         info["temp_path"].unlink(missing_ok=True)

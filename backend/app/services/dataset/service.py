@@ -7,7 +7,6 @@ import tempfile
 from pathlib import Path
 
 import pandas as pd
-import pyarrow.parquet as pq
 from fastapi import HTTPException, UploadFile
 from synthforge_engine.ingestion.limits import validate_csv_field_sizes
 
@@ -79,9 +78,31 @@ async def inspect_upload(upload: UploadFile) -> dict:
         )
 
     file_format = get_file_format(upload.filename)
-    max_size = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
-    max_rows = settings.MAX_DATASET_ROWS
-    max_columns = settings.MAX_DATASET_COLUMNS
+    if settings.DEMO_MODE and file_format == "parquet":
+        raise HTTPException(
+            status_code=501,
+            detail={
+                "code": "demo_mode_unsupported",
+                "feature": "Parquet dataset upload",
+                "message": "Parquet dataset upload is disabled in serverless demo mode; please upload CSV.",
+            },
+        )
+    max_upload_mb = (
+        min(settings.MAX_UPLOAD_SIZE_MB, settings.DEMO_MAX_UPLOAD_SIZE_MB)
+        if settings.DEMO_MODE
+        else settings.MAX_UPLOAD_SIZE_MB
+    )
+    max_size = max_upload_mb * 1024 * 1024
+    max_rows = (
+        min(settings.MAX_DATASET_ROWS, settings.DEMO_MAX_DATASET_ROWS)
+        if settings.DEMO_MODE
+        else settings.MAX_DATASET_ROWS
+    )
+    max_columns = (
+        min(settings.MAX_DATASET_COLUMNS, settings.DEMO_MAX_DATASET_COLUMNS)
+        if settings.DEMO_MODE
+        else settings.MAX_DATASET_COLUMNS
+    )
     max_cells = settings.MAX_DATASET_CELLS
     max_csv_field_bytes = settings.MAX_CSV_FIELD_SIZE_BYTES
     max_parquet_uncompressed = settings.MAX_PARQUET_UNCOMPRESSED_MB * 1024 * 1024
@@ -155,6 +176,8 @@ async def inspect_upload(upload: UploadFile) -> dict:
                         detail="Invalid Parquet file",
                     )
                 with temp_path.open("rb") as pf_handle:
+                    import pyarrow.parquet as pq
+
                     parquet_file = pq.ParquetFile(pf_handle)
                     metadata = parquet_file.metadata
                     if (

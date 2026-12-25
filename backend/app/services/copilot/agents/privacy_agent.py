@@ -1,8 +1,6 @@
 import json
 from typing import Any
 
-from langchain_core.messages import HumanMessage, SystemMessage
-
 from app.services.copilot.context_schemas import ExperimentContext
 
 PRIVACY_BOUNDARY_CAVEAT = (
@@ -80,6 +78,8 @@ def extract_privacy_payload(context: ExperimentContext) -> dict[str, Any]:
 
 
 def build_privacy_prompt(question: str, context: ExperimentContext) -> list:
+    from langchain_core.messages import HumanMessage, SystemMessage
+
     payload = extract_privacy_payload(context)
     context_block = (
         "VERIFIED PRIVACY & DP CONTEXT:\n```json\n"

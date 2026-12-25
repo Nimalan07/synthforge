@@ -1,9 +1,10 @@
-from typing import Any
-
-from ctgan import CTGAN
+from typing import TYPE_CHECKING, Any
 
 from synthforge_engine.synthesis._deep_tabular import BaseDeepTabularSynthesizer
 from synthforge_engine.synthesis.schemas import CTGANConfig
+
+if TYPE_CHECKING:
+    from ctgan import CTGAN
 
 
 class CTGANSynthesizer(BaseDeepTabularSynthesizer):
@@ -15,7 +16,9 @@ class CTGANSynthesizer(BaseDeepTabularSynthesizer):
     def __init__(self, config: CTGANConfig | None = None) -> None:
         super().__init__(config or CTGANConfig())
 
-    def _create_model(self) -> CTGAN:
+    def _create_model(self) -> "CTGAN":
+        from ctgan import CTGAN
+
         return CTGAN(
             epochs=self.config.epochs,
             batch_size=self.config.batch_size,

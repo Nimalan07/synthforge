@@ -1,7 +1,6 @@
 from pathlib import Path
 
 import pandas as pd
-import pyarrow.parquet as pq
 
 from synthforge_engine.ingestion.limits import (
     get_dataset_resource_limits,
@@ -16,6 +15,8 @@ def _validate_parquet_limits(
     max_cells: int,
     max_uncompressed_bytes: int,
 ) -> None:
+    import pyarrow.parquet as pq
+
     parquet_file = pq.ParquetFile(path)
     metadata = parquet_file.metadata
     if metadata is None or metadata.num_rows < 0 or metadata.num_columns <= 0:

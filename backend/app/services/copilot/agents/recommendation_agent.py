@@ -1,8 +1,6 @@
 import json
 from typing import Any
 
-from langchain_core.messages import HumanMessage, SystemMessage
-
 from app.services.copilot.context_schemas import ExperimentContext
 
 RECOMMENDATION_SYSTEM_PROMPT = (
@@ -144,6 +142,8 @@ def build_recommendation_prompt(
         "VERIFIED DIAGNOSTICS & EXPERIMENT CONTEXT:\n```json\n"
         f"{json.dumps(payload, indent=2)}\n```"
     )
+    from langchain_core.messages import HumanMessage, SystemMessage
+
     return [
         SystemMessage(content=RECOMMENDATION_SYSTEM_PROMPT),
         SystemMessage(content=context_block),

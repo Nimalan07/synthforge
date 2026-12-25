@@ -1,12 +1,12 @@
 import uuid
 
-from fastapi import APIRouter, Depends, Header
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException, Header
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.auth import READ_ROLES, WRITE_ROLES, get_current_user
 from app.core.database import get_db
+from app.core.demo import ensure_feature_enabled_in_demo
 from app.core.tenant import (
     authorize_dataset_version,
     authorize_dp_run,
@@ -18,12 +18,13 @@ from app.schemas.dp_synthesis import (
     DPSynthesisRequestPayload,
     DPSynthesisRunRead,
 )
+from app.services import dp_synthesis_service
 from app.services.dp_synthesis_service import (
     get_dataset_version_dp_budget,
-    get_dp_artifact_path,
     get_dp_run,
     run_dp_synthesis_for_version,
 )
+from app.storage import build_artifact_download_response
 
 router = APIRouter(tags=["Differential Privacy"])
 
@@ -41,6 +42,7 @@ def synthesize_dp_dataset_version(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    ensure_feature_enabled_in_demo("DP-VAE synthesis")
     authorize_dataset_version(db, current_user, dataset_id, version_number, WRITE_ROLES)
     return run_dp_synthesis_for_version(
         dataset_id,
@@ -61,6 +63,7 @@ def get_dp_budget_for_dataset_version(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    ensure_feature_enabled_in_demo("DP-VAE privacy budget")
     authorize_dataset_version(db, current_user, dataset_id, version_number, READ_ROLES)
     return get_dataset_version_dp_budget(dataset_id, version_number, db)
 
@@ -71,6 +74,7 @@ def list_dp_runs(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    ensure_feature_enabled_in_demo("DP-VAE synthesis")
     org_ids = get_user_organization_ids(db, current_user.id)
     if not org_ids:
         return []
@@ -91,6 +95,7 @@ def get_dp_run_detail(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    ensure_feature_enabled_in_demo("DP-VAE synthesis")
     authorize_dp_run(db, current_user, run_id, READ_ROLES)
     return get_dp_run(run_id, db)
 
@@ -101,10 +106,18 @@ def download_dp_synthetic_dataset(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    ensure_feature_enabled_in_demo("DP-VAE synthesis")
     authorize_dp_run(db, current_user, run_id, READ_ROLES)
-    path, filename = get_dp_artifact_path(run_id, db)
-    return FileResponse(
-        path=path,
-        filename=filename,
-        media_type="application/octet-stream",
+    run = get_dp_run(run_id, db)
+    if run.status != "succeeded" or not run.artifact_key:
+        raise HTTPException(
+            status_code=404,
+            detail="DP synthetic artifact not available",
+        )
+    filename = f"dp_synthetic_{run.id}.{run.artifact_format or 'parquet'}"
+    return build_artifact_download_response(
+        dp_synthesis_service.storage,
+        run.artifact_key,
+        filename,
+        "Stored DP synthetic file not found",
     )

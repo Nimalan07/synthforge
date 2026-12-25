@@ -1,7 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Body, Depends
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.auth import READ_ROLES, WRITE_ROLES, get_current_user
@@ -9,12 +8,13 @@ from app.core.database import get_db
 from app.core.tenant import authorize_dataset_version, authorize_preprocessing_run
 from app.models import User
 from app.schemas.preprocessing import PreprocessingRequest, PreprocessingRunRead
+from app.services import preprocessing_service
 from app.services.preprocessing_service import (
     get_preprocessing_run,
-    get_processed_artifact_path,
     list_preprocessing_runs,
     run_preprocessing_for_version,
 )
+from app.storage import build_artifact_download_response
 
 router = APIRouter(tags=["Preprocessing"])
 
@@ -69,9 +69,16 @@ def download_preprocessed_dataset(
     db: Session = Depends(get_db),
 ):
     authorize_preprocessing_run(db, current_user, run_id, READ_ROLES)
-    path, filename = get_processed_artifact_path(run_id, db)
-    return FileResponse(
-        path=path,
-        filename=filename,
-        media_type="application/octet-stream",
+    run = get_preprocessing_run(run_id, db)
+    if run.status != "succeeded" or not run.output_storage_key:
+        raise HTTPException(
+            status_code=404,
+            detail="Processed dataset artifact not available",
+        )
+    filename = f"preprocessed_{run.id}.{run.output_format or 'parquet'}"
+    return build_artifact_download_response(
+        preprocessing_service.storage,
+        run.output_storage_key,
+        filename,
+        "Stored processed file not found",
     )

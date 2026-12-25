@@ -24,6 +24,8 @@ def _safe_param_value(val: Any) -> str:
 
 def log_synthesis_run(payload: SynthesisTrackingPayload) -> str | None:
     """Log a standard (non-DP) synthesis run to MLflow without touching raw data."""
+    if settings.DEMO_MODE:
+        return None
     try:
         client = get_mlflow_client()
         exp_id = _get_or_create_experiment_id(client)
@@ -76,6 +78,8 @@ def log_synthesis_run(payload: SynthesisTrackingPayload) -> str | None:
 
 def log_dp_synthesis_run(payload: DPTrackingPayload) -> str | None:
     """Log an experimental DP-VAE run with explicit privacy accounting metadata."""
+    if settings.DEMO_MODE:
+        return None
     try:
         client = get_mlflow_client()
         exp_id = _get_or_create_experiment_id(client)
@@ -142,7 +146,7 @@ def log_evaluation_metrics(
     metrics: dict[str, float | None],
 ) -> None:
     """Attach computed fidelity, utility, or privacy metrics to an existing MLflow run."""
-    if not mlflow_run_id:
+    if settings.DEMO_MODE or not mlflow_run_id:
         return
     try:
         client = get_mlflow_client()

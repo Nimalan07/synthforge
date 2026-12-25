@@ -1,0 +1,10 @@
+{
+  "name": "synthforge-vercel",
+  "private": true,
+  "scripts": {
+    "build": "cd frontend && npm run build"
+  },
+  "dependencies": {
+    "next": "16.4.6"
+  }
+}

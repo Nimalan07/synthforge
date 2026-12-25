@@ -1,0 +1,20 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "installCommand": "npm install --no-audit --no-fund && cd frontend && npm ci",
+  "buildCommand": "cd frontend && npm run build",
+  "outputDirectory": "frontend/.next",
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 300,
+      "memory": 2048,
+      "excludeFiles": "{.env*,.vercel/**,backups/**,frontend/**,docs/**,infra/**,infrastructure/**,storage/**,experiments/**,research/**,backend/tests/**,backend/.pytest_cache/**,ml_engine/tests/**,ml_engine/.pytest_cache/**,backend/venv/**,ml_engine/venv/**,.git/**}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/v1/:path*",
+      "destination": "/api/index.py"
+    }
+  ]
+}

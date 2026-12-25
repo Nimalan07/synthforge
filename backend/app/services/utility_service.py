@@ -12,12 +12,13 @@ from synthforge_engine.utility import (
     evaluate_utility_repeated_files,
 )
 
+from app.core.config import settings
 from app.models import DatasetVersion, SynthesisRun, UtilityEvaluationRun
 from app.schemas.utility import UtilityEvaluationRequest
 from app.services.mlflow_tracking import log_evaluation_metrics
-from app.storage.local import LocalStorage
+from app.storage import ConfiguredStorageProxy, open_storage_path, storage_exists
 
-storage = LocalStorage()
+storage = ConfiguredStorageProxy()
 
 
 def _serialize_utility(run: UtilityEvaluationRun) -> dict[str, Any]:
@@ -61,15 +62,28 @@ def run_utility_evaluation(
     if version is None:
         raise HTTPException(status_code=404, detail="Source dataset version not found")
 
-    real_path = storage.get_path(version.storage_key)
-    syn_path = storage.get_path(syn_run.artifact_key)
-    if not real_path.is_file() or not syn_path.is_file():
+    if (
+        not storage_exists(storage, version.storage_key)
+        or not storage_exists(storage, syn_run.artifact_key)
+    ):
         raise HTTPException(
             status_code=404,
             detail="Dataset artifact file not found on storage",
         )
 
     is_repeated = payload.n_splits > 1 or payload.seeds is not None
+    if settings.DEMO_MODE:
+        requested_splits = (
+            len(payload.seeds) if payload.seeds is not None else payload.n_splits
+        )
+        if requested_splits > settings.DEMO_MAX_UTILITY_SPLITS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Requested evaluation splits ({requested_splits}) exceeds "
+                    f"serverless demo limit of {settings.DEMO_MAX_UTILITY_SPLITS}."
+                ),
+            )
     try:
         if is_repeated:
             cfg = RepeatedUtilityConfig(
@@ -105,24 +119,28 @@ def run_utility_evaluation(
     db.refresh(eval_run)
 
     try:
-        if is_repeated:
-            assert isinstance(cfg, RepeatedUtilityConfig)
-            report = evaluate_utility_repeated_files(
-                real_path=real_path,
-                synthetic_path=syn_path,
-                config=cfg,
-                real_format=version.file_format,
-                synthetic_format=syn_run.artifact_format,
-            )
-        else:
-            assert isinstance(cfg, UtilityConfig)
-            report = evaluate_utility_files(
-                real_path=real_path,
-                synthetic_path=syn_path,
-                config=cfg,
-                real_format=version.file_format,
-                synthetic_format=syn_run.artifact_format,
-            )
+        with (
+            open_storage_path(storage, version.storage_key) as real_path,
+            open_storage_path(storage, syn_run.artifact_key) as syn_path,
+        ):
+            if is_repeated:
+                assert isinstance(cfg, RepeatedUtilityConfig)
+                report = evaluate_utility_repeated_files(
+                    real_path=real_path,
+                    synthetic_path=syn_path,
+                    config=cfg,
+                    real_format=version.file_format,
+                    synthetic_format=syn_run.artifact_format,
+                )
+            else:
+                assert isinstance(cfg, UtilityConfig)
+                report = evaluate_utility_files(
+                    real_path=real_path,
+                    synthetic_path=syn_path,
+                    config=cfg,
+                    real_format=version.file_format,
+                    synthetic_format=syn_run.artifact_format,
+                )
         eval_run.status = "succeeded"
         eval_run.task_type = report["task_type"]
         eval_run.utility_score = report["utility_score"]

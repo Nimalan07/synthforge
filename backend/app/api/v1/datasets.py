@@ -1,7 +1,6 @@
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -19,10 +18,10 @@ from app.services.dataset.manager import (
     create_dataset_version,
 )
 from app.services.dataset.service import sanitize_filename
-from app.storage.local import LocalStorage
+from app.storage import ConfiguredStorageProxy, build_artifact_download_response
 
 router = APIRouter(tags=["Datasets"])
-storage = LocalStorage()
+storage = ConfiguredStorageProxy()
 
 
 @router.post(
@@ -115,18 +114,12 @@ def download_dataset_version(
         db, current_user, dataset_id, version_number, READ_ROLES
     )
 
-    path = storage.get_path(version.storage_key)
-    if not path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail="Stored dataset file not found",
-        )
-
     safe_download_name = sanitize_filename(
         version.original_filename, expected_format=version.file_format
     )
-    return FileResponse(
-        path=path,
-        filename=safe_download_name,
-        media_type="application/octet-stream",
+    return build_artifact_download_response(
+        storage,
+        version.storage_key,
+        safe_download_name,
+        "Stored dataset file not found",
     )

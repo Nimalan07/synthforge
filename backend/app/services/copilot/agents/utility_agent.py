@@ -1,8 +1,6 @@
 import json
 from typing import Any
 
-from langchain_core.messages import HumanMessage, SystemMessage
-
 from app.services.copilot.context_schemas import ExperimentContext
 
 UTILITY_PRIVACY_CAVEAT = (
@@ -56,6 +54,8 @@ def extract_utility_payload(context: ExperimentContext) -> dict[str, Any]:
 
 
 def build_utility_prompt(question: str, context: ExperimentContext) -> list:
+    from langchain_core.messages import HumanMessage, SystemMessage
+
     payload = extract_utility_payload(context)
     context_block = (
         "VERIFIED UTILITY (TSTR/TRTR) CONTEXT:\n```json\n"

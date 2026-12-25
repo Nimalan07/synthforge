@@ -5,10 +5,6 @@ import time
 import uuid
 from typing import Any, TypedDict
 
-from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_ollama import ChatOllama
-from langgraph.graph import END, START, StateGraph
-
 from app.core.database import SessionLocal
 from app.services.copilot.agents.fidelity_agent import run_fidelity_agent
 from app.services.copilot.agents.privacy_agent import run_privacy_agent
@@ -46,15 +42,24 @@ SYSTEM_PROMPT = (
     "privacy guarantees unless explicitly verified by a formal DP accountant."
 )
 
-llm = ChatOllama(
-    model=OLLAMA_MODEL,
-    base_url=OLLAMA_BASE_URL,
-    temperature=0.2,
-    num_predict=512,
-    reasoning=False,
-    keep_alive=OLLAMA_KEEP_ALIVE,
-    client_kwargs={"timeout": OLLAMA_TIMEOUT_SECONDS},
-)
+llm: Any = None
+
+
+def _get_llm() -> Any:
+    global llm
+    if llm is None:
+        from langchain_ollama import ChatOllama
+
+        llm = ChatOllama(
+            model=OLLAMA_MODEL,
+            base_url=OLLAMA_BASE_URL,
+            temperature=0.2,
+            num_predict=512,
+            reasoning=False,
+            keep_alive=OLLAMA_KEEP_ALIVE,
+            client_kwargs={"timeout": OLLAMA_TIMEOUT_SECONDS},
+        )
+    return llm
 
 _FIDELITY_KEYWORDS = (
     "fidelity",
@@ -217,16 +222,18 @@ def recommendation_agent_node(state: CopilotState) -> dict:
     ctx = ExperimentContext.model_validate(ctx_data) if ctx_data else None
     start_time = time.perf_counter()
     answer = sanitize_copilot_output(
-        run_recommendation_agent(question=state["question"], context=ctx, llm_client=llm)
+        run_recommendation_agent(question=state["question"], context=ctx, llm_client=_get_llm())
     )
     logger.info("Copilot recommendation_agent completed in %.2f seconds", time.perf_counter() - start_time)
     return {"answer": answer, "intent": "recommendation"}
 
 
 def generate_answer(state: CopilotState) -> dict:
+    from langchain_core.messages import HumanMessage, SystemMessage
+
     context_prompt = state.get("context_prompt") or build_llm_context_prompt(None)
     start_time = time.perf_counter()
-    response = llm.invoke(
+    response = _get_llm().invoke(
         [
             SystemMessage(content=SYSTEM_PROMPT),
             SystemMessage(content=context_prompt),
@@ -237,31 +244,46 @@ def generate_answer(state: CopilotState) -> dict:
     return {"answer": sanitize_copilot_output(str(response.content)), "intent": "general"}
 
 
-_builder = StateGraph(CopilotState)
-_builder.add_node("retrieve_context", retrieve_context)
-_builder.add_node("fidelity_agent", fidelity_agent_node)
-_builder.add_node("privacy_agent", privacy_agent_node)
-_builder.add_node("utility_agent", utility_agent_node)
-_builder.add_node("recommendation_agent", recommendation_agent_node)
-_builder.add_node("generate_answer", generate_answer)
-_builder.add_edge(START, "retrieve_context")
-_builder.add_conditional_edges(
-    "retrieve_context",
-    route_intent,
-    {
-        "fidelity_agent": "fidelity_agent",
-        "privacy_agent": "privacy_agent",
-        "utility_agent": "utility_agent",
-        "recommendation_agent": "recommendation_agent",
-        "generate_answer": "generate_answer",
-    },
-)
-_builder.add_edge("fidelity_agent", END)
-_builder.add_edge("privacy_agent", END)
-_builder.add_edge("utility_agent", END)
-_builder.add_edge("recommendation_agent", END)
-_builder.add_edge("generate_answer", END)
-copilot_graph = _builder.compile()
+_copilot_graph: Any = None
+
+
+def _get_copilot_graph() -> Any:
+    global _copilot_graph
+    if _copilot_graph is None:
+        from langgraph.graph import END, START, StateGraph
+
+        builder = StateGraph(CopilotState)
+        builder.add_node("retrieve_context", retrieve_context)
+        builder.add_node("fidelity_agent", fidelity_agent_node)
+        builder.add_node("privacy_agent", privacy_agent_node)
+        builder.add_node("utility_agent", utility_agent_node)
+        builder.add_node("recommendation_agent", recommendation_agent_node)
+        builder.add_node("generate_answer", generate_answer)
+        builder.add_edge(START, "retrieve_context")
+        builder.add_conditional_edges(
+            "retrieve_context",
+            route_intent,
+            {
+                "fidelity_agent": "fidelity_agent",
+                "privacy_agent": "privacy_agent",
+                "utility_agent": "utility_agent",
+                "recommendation_agent": "recommendation_agent",
+                "generate_answer": "generate_answer",
+            },
+        )
+        builder.add_edge("fidelity_agent", END)
+        builder.add_edge("privacy_agent", END)
+        builder.add_edge("utility_agent", END)
+        builder.add_edge("recommendation_agent", END)
+        builder.add_edge("generate_answer", END)
+        _copilot_graph = builder.compile()
+    return _copilot_graph
+
+
+def __getattr__(name: str) -> Any:
+    if name == "copilot_graph":
+        return _get_copilot_graph()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def invoke_copilot(
@@ -272,7 +294,7 @@ def invoke_copilot(
     dataset_id: str | None = None,
     intent: str | None = None,
 ) -> dict[str, Any]:
-    return copilot_graph.invoke(
+    return _get_copilot_graph().invoke(
         {
             "question": question,
             "organization_id": organization_id,
