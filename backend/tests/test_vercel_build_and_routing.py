@@ -1,3 +1,4 @@
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -9,7 +10,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from api.index import app as vercel_app
+_INDEX_SPEC = importlib.util.spec_from_file_location(
+    "vercel_api_index", REPO_ROOT / "api" / "index.py"
+)
+assert _INDEX_SPEC is not None and _INDEX_SPEC.loader is not None
+_INDEX_MOD = importlib.util.module_from_spec(_INDEX_SPEC)
+_INDEX_SPEC.loader.exec_module(_INDEX_MOD)
+vercel_app = _INDEX_MOD.app
+
 from app.core.config import settings
 from app.main import app as main_app
 
