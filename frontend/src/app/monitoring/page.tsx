@@ -10,8 +10,9 @@ import {
   RefreshCw,
   Server,
 } from "lucide-react";
+import { DemoModeNotice } from "@/components/layout/demo-mode-notice";
 import { DashboardLayout } from "@/components/layout/dashboard-layout";
-import { api } from "@/lib/api";
+import { api, isDemoUnsupportedError } from "@/lib/api";
 import type { MLOpsStatus } from "@/lib/types";
 
 function StatusPill({ ok, label }: { ok: boolean; label: string }) {
@@ -32,15 +33,22 @@ export default function MonitoringPage() {
   const [status, setStatus] = useState<MLOpsStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [demoUnavailable, setDemoUnavailable] = useState(false);
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
     try {
       const data = await api.getMLOpsStatus();
       setStatus(data);
+      setDemoUnavailable(false);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to fetch MLOps status");
+      if (isDemoUnsupportedError(err)) {
+        setDemoUnavailable(true);
+        setError(null);
+      } else {
+        setError(err instanceof Error ? err.message : "Failed to fetch MLOps status");
+      }
     } finally {
       setLoading(false);
     }
@@ -53,10 +61,15 @@ export default function MonitoringPage() {
       .then((data) => {
         if (!active) return;
         setStatus(data);
+        setDemoUnavailable(false);
         setError(null);
       })
       .catch((err) => {
-        if (active) {
+        if (!active) return;
+        if (isDemoUnsupportedError(err)) {
+          setDemoUnavailable(true);
+          setError(null);
+        } else {
           setError(err instanceof Error ? err.message : "Failed to fetch MLOps status");
         }
       })
@@ -87,7 +100,16 @@ export default function MonitoringPage() {
           </button>
         </div>
 
-        {error && (
+        {demoUnavailable && (
+          <DemoModeNotice
+            title="MLOps & Platform Monitoring"
+            badge="Full deployment"
+            message="Full MLOps monitoring functionality is disabled in this public demo."
+            detail="Prometheus, Grafana, MLflow, and Celery worker health checks are available in the self-hosted Docker deployment."
+          />
+        )}
+
+        {error && !demoUnavailable && (
           <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
             {error}
           </div>

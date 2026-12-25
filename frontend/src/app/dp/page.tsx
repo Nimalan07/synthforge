@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, Download, ExternalLink, Lock, ShieldAlert } from "lucide-react";
+import { DemoModeNotice } from "@/components/layout/demo-mode-notice";
 import { DashboardLayout } from "@/components/layout/dashboard-layout";
 import { useDatasets } from "@/hooks/use-datasets";
-import { api } from "@/lib/api";
+import { api, isDemoUnsupportedError } from "@/lib/api";
 import {
   formatJobStage,
   getJobProgressDisplay,
@@ -72,6 +73,22 @@ export default function DPStudioPage() {
   const dpPollInFlightRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [demoUnavailable, setDemoUnavailable] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getHealth()
+      .then((h) => {
+        if (active && h.demo_mode) {
+          setDemoUnavailable(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const refreshRuns = useCallback(async () => {
     try {
@@ -90,9 +107,13 @@ export default function DPStudioPage() {
       setBudget(data);
     } catch (err) {
       setBudget(null);
-      setBudgetError(
-        err instanceof Error ? err.message : "Failed to load DP budget"
-      );
+      if (isDemoUnsupportedError(err)) {
+        setDemoUnavailable(true);
+      } else {
+        setBudgetError(
+          err instanceof Error ? err.message : "Failed to load DP budget"
+        );
+      }
     } finally {
       setBudgetLoading(false);
     }
@@ -274,7 +295,12 @@ export default function DPStudioPage() {
       }
       await Promise.all([refreshRuns(), refreshBudget()]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "DP synthesis submission failed");
+      if (isDemoUnsupportedError(err)) {
+        setDemoUnavailable(true);
+        setError(null);
+      } else {
+        setError(err instanceof Error ? err.message : "DP synthesis submission failed");
+      }
       await Promise.all([refreshRuns(), refreshBudget()]);
     } finally {
       setSubmitting(false);
@@ -286,6 +312,17 @@ export default function DPStudioPage() {
       title="Differential Privacy Studio (Experimental)"
       subtitle="DP-SGD Tabular VAE powered by Opacus with explicit privacy accounting"
     >
+      {demoUnavailable && (
+        <div className="mb-6">
+          <DemoModeNotice
+            title="DP Studio"
+            badge="Full deployment"
+            message="Differential Privacy training is unavailable in this public demo."
+            detail="The complete Opacus-powered DP-VAE workflow and privacy accounting are available in the self-hosted deployment."
+            note="Experimental DP-VAE disclaimer: full mode does not automatically mean every DP feature has formally verified privacy guarantees until independently validated."
+          />
+        </div>
+      )}
       <div className="grid gap-6 lg:grid-cols-3">
         <form
           onSubmit={handleSubmit}

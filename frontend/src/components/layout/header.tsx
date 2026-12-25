@@ -35,6 +35,7 @@ export function Header({
   const [apiStatus, setApiStatus] = useState<
     "checking" | "online" | "offline"
   >("checking");
+  const [demoMode, setDemoMode] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -49,6 +50,17 @@ export function Header({
         if (active) {
           setApiStatus("offline");
         }
+      });
+
+    api
+      .getHealth()
+      .then((res) => {
+        if (active) {
+          setDemoMode(Boolean(res.demo_mode));
+        }
+      })
+      .catch(() => {
+        // ignore health metadata failure
       });
 
     return () => {
@@ -108,6 +120,12 @@ export function Header({
             <h1 className="truncate text-[15px] font-bold tracking-tight text-slate-900 sm:text-lg">
               {title}
             </h1>
+            {demoMode && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-amber-800">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                Demo Mode
+              </span>
+            )}
           </div>
           {subtitle && (
             <p className="mt-0.5 hidden max-w-xl truncate text-[11px] text-slate-500 sm:block">

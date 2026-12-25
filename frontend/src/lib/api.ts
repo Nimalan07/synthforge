@@ -26,10 +26,23 @@ const API_BASE_URL =
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
+}
+
+export function isDemoUnsupportedError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    return (
+      err.status === 501 ||
+      err.code === "demo_mode_unsupported" ||
+      err.message.includes("demo_mode_unsupported")
+    );
+  }
+  return false;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -49,15 +62,25 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       window.dispatchEvent(new CustomEvent("synthforge:unauthorized"));
     }
     let detail = `Request failed with status ${res.status}`;
+    let errorCode: string | undefined;
     try {
       const data = await res.json();
       if (data?.detail) {
-        detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+        if (typeof data.detail === "string") {
+          detail = data.detail;
+        } else if (typeof data.detail === "object" && data.detail !== null) {
+          errorCode =
+            typeof data.detail.code === "string" ? data.detail.code : undefined;
+          detail =
+            typeof data.detail.message === "string"
+              ? data.detail.message
+              : JSON.stringify(data.detail);
+        }
       }
     } catch {
       // ignore non-JSON error bodies
     }
-    throw new ApiError(res.status, detail);
+    throw new ApiError(res.status, detail, errorCode);
   }
 
   return (await res.json()) as T;
@@ -83,7 +106,13 @@ export const api = {
     >("/auth/me"),
 
   // Health
-  getHealth: () => request<{ status: string; application: string; version: string }>("/health"),
+  getHealth: () =>
+    request<{
+      status: string;
+      application: string;
+      version: string;
+      demo_mode?: boolean;
+    }>("/health"),
   getDatabaseHealth: () => request<{ status: string; database: string }>("/health/database"),
 
   // Workspace entities

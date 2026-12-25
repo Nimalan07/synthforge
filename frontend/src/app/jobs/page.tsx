@@ -12,9 +12,10 @@ import {
   Play,
   RefreshCw,
 } from "lucide-react";
+import { DemoModeNotice } from "@/components/layout/demo-mode-notice";
 import { DashboardLayout } from "@/components/layout/dashboard-layout";
 import { useDatasets } from "@/hooks/use-datasets";
-import { api } from "@/lib/api";
+import { api, isDemoUnsupportedError } from "@/lib/api";
 import {
   formatJobStage,
   getJobProgressDisplay,
@@ -49,6 +50,7 @@ export default function BackgroundJobsPage() {
   const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [demoUnavailable, setDemoUnavailable] = useState(false);
   const pollInFlightRef = useRef(false);
   const selectedJobIdRef = useRef<string | null>(null);
 
@@ -111,7 +113,12 @@ export default function BackgroundJobsPage() {
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load background jobs");
+      if (isDemoUnsupportedError(err)) {
+        setDemoUnavailable(true);
+        setError(null);
+      } else {
+        setError(err instanceof Error ? err.message : "Failed to load background jobs");
+      }
     } finally {
       pollInFlightRef.current = false;
       setLoading(false);
@@ -267,7 +274,16 @@ export default function BackgroundJobsPage() {
           </button>
         </div>
 
-        {error && (
+        {demoUnavailable && (
+          <DemoModeNotice
+            title="Background Jobs"
+            badge="Full deployment"
+            message="Asynchronous Celery workers are unavailable in the serverless demo. Supported lightweight ML workflows run synchronously."
+            detail="Use Synthetic Data Studio, Profiling, Fidelity, Utility v3, and Privacy Evaluation directly — they execute synchronously in the public demo."
+          />
+        )}
+
+        {error && !demoUnavailable && (
           <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
             <span>{error}</span>
             <button

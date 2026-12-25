@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { FlaskConical, RefreshCw, Shield } from "lucide-react";
+import { DemoModeNotice } from "@/components/layout/demo-mode-notice";
 import { DashboardLayout } from "@/components/layout/dashboard-layout";
-import { api } from "@/lib/api";
+import { api, isDemoUnsupportedError } from "@/lib/api";
 import type { MLflowExperimentRun } from "@/lib/types";
 
 function fmt(val: number | null | undefined, digits = 3): string {
@@ -15,6 +16,7 @@ export default function ExperimentsPage() {
   const [runs, setRuns] = useState<MLflowExperimentRun[]>([]);
   const [experimentName, setExperimentName] = useState("synthforge");
   const [available, setAvailable] = useState(true);
+  const [demoUnavailable, setDemoUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [selectedRun, setSelectedRun] = useState<MLflowExperimentRun | null>(null);
 
@@ -23,10 +25,15 @@ export default function ExperimentsPage() {
     try {
       const res = await api.listMLflowExperiments(50);
       setAvailable(res.available);
+      setDemoUnavailable(false);
       setExperimentName(res.experiment_name);
       setRuns(res.runs);
-    } catch {
-      setAvailable(false);
+    } catch (err) {
+      if (isDemoUnsupportedError(err)) {
+        setDemoUnavailable(true);
+      } else {
+        setAvailable(false);
+      }
     } finally {
       setLoading(false);
     }
@@ -39,11 +46,17 @@ export default function ExperimentsPage() {
       .then((res) => {
         if (!active) return;
         setAvailable(res.available);
+        setDemoUnavailable(false);
         setExperimentName(res.experiment_name);
         setRuns(res.runs);
       })
-      .catch(() => {
-        if (active) setAvailable(false);
+      .catch((err) => {
+        if (!active) return;
+        if (isDemoUnsupportedError(err)) {
+          setDemoUnavailable(true);
+        } else {
+          setAvailable(false);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -77,10 +90,19 @@ export default function ExperimentsPage() {
           </div>
         </div>
 
-        {!available && (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
-            MLflow tracking server is currently unreachable through the authenticated backend MLOps API.
-          </div>
+        {demoUnavailable ? (
+          <DemoModeNotice
+            title="MLflow Experiments"
+            badge="Full deployment"
+            message="MLflow experiment tracking is unavailable in this public demo."
+            detail="MLflow server and tracking integration are disabled in the serverless demo. Synthesis, fidelity, utility, and privacy records remain persisted in your workspace."
+          />
+        ) : (
+          !available && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
+              MLflow tracking server is currently unreachable through the authenticated backend MLOps API.
+            </div>
+          )
         )}
 
         <div className="grid gap-6 lg:grid-cols-3">

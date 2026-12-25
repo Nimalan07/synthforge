@@ -90,6 +90,7 @@ def health_check():
         "status": "healthy",
         "application": settings.APP_NAME,
         "version": "0.2.0",
+        "demo_mode": settings.DEMO_MODE,
     }
 
 
