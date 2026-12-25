@@ -1227,3 +1227,29 @@ img {
 .astrowind-theme [class~="border-cyan-500/30"] {
   border-color: #a5f3fc !important;
 }
+
+@keyframes sfFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.sf-fade-up {
+  animation: sfFadeUp 0.45s ease-out both;
+}
+
+.sf-fade-up-delay {
+  animation: sfFadeUp 0.55s ease-out 0.08s both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sf-fade-up,
+  .sf-fade-up-delay {
+    animation: none;
+  }
+}
