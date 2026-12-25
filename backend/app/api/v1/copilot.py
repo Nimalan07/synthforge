@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.auth import READ_ROLES, get_current_user
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.demo import ensure_feature_enabled_in_demo
 from app.core.tenant import (
@@ -35,6 +36,16 @@ logger = logging.getLogger(__name__)
 
 @router.get("/copilot/health", response_model=CopilotHealthResponse)
 def get_copilot_health() -> CopilotHealthResponse:
+    if settings.DEMO_MODE:
+        return CopilotHealthResponse(
+            status="demo_unavailable",
+            ollama="unavailable",
+            model=OLLAMA_MODEL,
+            model_available=False,
+            graph_ready=False,
+            demo_mode=True,
+        )
+
     ollama_status = "unreachable"
     model_available = False
     try:
@@ -67,6 +78,7 @@ def get_copilot_health() -> CopilotHealthResponse:
         model=OLLAMA_MODEL,
         model_available=model_available,
         graph_ready=graph_ready,
+        demo_mode=False,
     )
 
 

@@ -34,6 +34,7 @@ export interface CopilotHealth {
   model: string;
   model_available: boolean;
   graph_ready: boolean;
+  demo_mode?: boolean;
 }
 
 export interface CopilotCapability {

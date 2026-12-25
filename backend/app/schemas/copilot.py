@@ -34,6 +34,7 @@ class CopilotHealthResponse(BaseModel):
     model: str
     model_available: bool
     graph_ready: bool
+    demo_mode: bool = False
 
 
 class CopilotCapability(BaseModel):

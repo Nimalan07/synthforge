@@ -7,23 +7,23 @@ interface AgentBadgeProps {
 const AGENT_STYLES: Record<string, { label: string; cls: string }> = {
   fidelity: {
     label: "Fidelity Agent",
-    cls: "border-emerald-500/30 bg-emerald-500/15 text-emerald-300",
+    cls: "border-[#087F6B]/25 bg-[#087F6B]/10 text-[#087F6B]",
   },
   privacy: {
     label: "Privacy Agent",
-    cls: "border-violet-500/30 bg-violet-500/15 text-violet-300",
+    cls: "border-violet-200 bg-violet-50 text-violet-700",
   },
   utility: {
     label: "Utility Agent",
-    cls: "border-cyan-500/30 bg-cyan-500/15 text-cyan-300",
+    cls: "border-[#20C9B0]/40 bg-[#20C9B0]/15 text-[#065F50]",
   },
   recommendation: {
     label: "Recommendation Agent",
-    cls: "border-amber-500/30 bg-amber-500/15 text-amber-300",
+    cls: "border-amber-200 bg-amber-50 text-amber-700",
   },
   general: {
     label: "SYNTHFORGE Copilot",
-    cls: "border-slate-700 bg-slate-800 text-slate-300",
+    cls: "border-[#E2E8F0] bg-[#F8FAFC] text-[#475569]",
   },
 };
 
