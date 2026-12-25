@@ -4,7 +4,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/components/auth/auth-provider";
 import {
-  Activity,
   Bot,
   Cpu,
   Database,
@@ -92,9 +91,11 @@ export function Sidebar({ open, onClose }: SidebarProps) {
             onClick={onClose}
             className="flex min-w-0 items-center gap-3"
           >
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-600/20">
-              <Activity className="h-5 w-5" />
-            </div>
+            <img
+              src="/logo.jpg"
+              alt="SYNTHFORGE logo"
+              className="h-10 w-10 shrink-0 rounded-xl object-cover shadow-lg shadow-cyan-500/15"
+            />
             <div className="min-w-0">
               <div className="text-[14px] font-extrabold tracking-[0.08em] text-slate-900">
                 SYNTHFORGE

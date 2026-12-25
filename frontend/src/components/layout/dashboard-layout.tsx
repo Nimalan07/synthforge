@@ -7,11 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  Activity,
-  Loader2,
-  ShieldCheck,
-} from "lucide-react";
+import { Loader2, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { Header } from "./header";
 import { Sidebar } from "./sidebar";
@@ -32,9 +28,11 @@ function LoadingScreen() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
       <div className="flex w-full max-w-sm flex-col items-center rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-        <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
-          <Activity className="h-7 w-7" />
-        </div>
+        <img
+          src="/logo.jpg"
+          alt="SYNTHFORGE logo"
+          className="mb-5 h-14 w-14 rounded-2xl object-cover shadow-sm"
+        />
 
         <h1 className="text-lg font-extrabold tracking-wide text-slate-900">
           SYNTHFORGE

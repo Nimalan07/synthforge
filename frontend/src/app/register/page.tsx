@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Activity, Loader2, UserPlus } from "lucide-react";
+import { Loader2, UserPlus } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 
 export default function RegisterPage() {
@@ -33,9 +33,11 @@ export default function RegisterPage() {
     <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4">
       <div className="w-full max-w-md space-y-6 rounded-2xl border border-slate-800 bg-slate-900/70 p-8">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15 text-emerald-400">
-            <Activity className="h-5 w-5" />
-          </div>
+          <img
+            src="/logo.jpg"
+            alt="SYNTHFORGE logo"
+            className="h-10 w-10 shrink-0 rounded-xl object-cover shadow-md shadow-cyan-500/10"
+          />
           <div>
             <h1 className="text-lg font-semibold text-white">Create SYNTHFORGE Account</h1>
             <p className="text-xs text-slate-400">
