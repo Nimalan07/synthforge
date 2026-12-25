@@ -20,7 +20,7 @@ class _TrailingSlashNormalizer:
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
             path = scope.get("path", "")
-            if path == "/api/v1/organizations" or (
+            if path in {"/api/v1/organizations", "/api/v1/users"} or (
                 path.startswith("/api/v1/organizations/") and path.endswith("/projects")
             ):
                 scope = dict(scope)

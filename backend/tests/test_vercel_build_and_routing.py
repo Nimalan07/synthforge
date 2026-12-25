@@ -91,3 +91,31 @@ def test_vercel_entrypoint_same_origin_auth_cookies_and_csrf(monkeypatch):
         },
     )
     assert proj.status_code == 201
+
+    # Collection routes without trailing slash must not 307-redirect
+    for path in (
+        "/api/v1/users",
+        "/api/v1/users/",
+        "/api/v1/users?path=users",
+        "/api/v1/organizations",
+        f"/api/v1/organizations/{org_id}/projects",
+    ):
+        resp = client.get(path, follow_redirects=False)
+        assert resp.status_code == 200, f"{path} -> {resp.status_code}"
+
+    # Unauthenticated /api/v1/users?path=users must return 401 without 307
+    unauth = TestClient(vercel_app, base_url="http://localhost:3000").get(
+        "/api/v1/users?path=users", follow_redirects=False
+    )
+    assert unauth.status_code == 401
+
+    # Organization isolation: a second user in no shared org is not visible to user 1
+    client2 = TestClient(vercel_app, base_url="http://localhost:3000")
+    email2 = f"vc2_{uuid.uuid4().hex[:6]}@example.com"
+    assert client2.post(
+        "/api/v1/auth/register",
+        json={"email": email2, "password": pw, "display_name": "Other User"},
+    ).status_code == 201
+    visible_emails = {u["email"] for u in client.get("/api/v1/users").json()}
+    assert email in visible_emails
+    assert email2 not in visible_emails
