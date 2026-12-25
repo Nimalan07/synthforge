@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Loader2, ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { Header } from "./header";
 import { Sidebar } from "./sidebar";
@@ -21,34 +21,6 @@ interface DashboardLayoutProps {
 function SidebarFallback() {
   return (
     <div className="hidden h-screen w-[260px] shrink-0 border-r border-slate-200 bg-white lg:block" />
-  );
-}
-
-function LoadingScreen() {
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
-      <div className="flex w-full max-w-sm flex-col items-center rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-        <img
-          src="/logo.jpg"
-          alt="SYNTHFORGE logo"
-          className="mb-5 h-14 w-14 rounded-2xl object-cover shadow-sm"
-        />
-
-        <h1 className="text-lg font-extrabold tracking-wide text-slate-900">
-          SYNTHFORGE
-        </h1>
-
-        <div className="mt-6 flex items-center gap-2 text-sm text-slate-500">
-          <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-          <span>Verifying your session...</span>
-        </div>
-
-        <div className="mt-5 flex items-center gap-1.5 text-[10px] text-slate-400">
-          <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-          Secure workspace authentication
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -96,7 +68,7 @@ export function DashboardLayout({
   }, []);
 
   if (loading || !user) {
-    return <LoadingScreen />;
+    return null;
   }
 
   return (
