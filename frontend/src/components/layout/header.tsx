@@ -69,8 +69,8 @@ export function Header({
   }, []);
 
   async function handleLogout() {
+    router.replace("/");
     await logout();
-    router.push("/login");
   }
 
   const initials =

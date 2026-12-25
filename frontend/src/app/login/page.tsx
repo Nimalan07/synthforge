@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Loader2, Lock } from "lucide-react";
+import { ArrowLeft, Loader2, Lock } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 
 export default function LoginPage() {
@@ -88,10 +88,19 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <div className="text-center text-xs text-slate-400">
-          Need an account?{" "}
-          <Link href="/register" className="font-medium text-emerald-400 hover:text-emerald-300">
-            Create one
+        <div className="space-y-3 text-center text-xs text-slate-400">
+          <div>
+            Need an account?{" "}
+            <Link href="/register" className="font-medium text-emerald-400 hover:text-emerald-300">
+              Create one
+            </Link>
+          </div>
+          <Link
+            href="/"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950/60 px-4 py-2 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:text-white"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Return to Home
           </Link>
         </div>
       </div>
